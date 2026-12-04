@@ -1,0 +1,66 @@
+{
+  "expo": {
+    "name": "Ourlet",
+    "slug": "ourlet",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "icon": "./assets/images/icon.png",
+    "scheme": "ourlet",
+    "userInterfaceStyle": "automatic",
+    "newArchEnabled": true,
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "fr.ourlet.app",
+      "infoPlist": {
+        "NSPhotoLibraryUsageDescription": "Ourlet a besoin d’accéder à vos photos pour ajouter vos vêtements et votre photo d’essayage. Vos photos restent privées.",
+        "NSPhotoLibraryAddUsageDescription": "Ourlet enregistre dans votre galerie les essayages que vous choisissez de conserver.",
+        "NSCameraUsageDescription": "Ourlet utilise l’appareil photo pour photographier vos vêtements."
+      }
+    },
+    "android": {
+      "package": "fr.ourlet.app",
+      "adaptiveIcon": {
+        "backgroundColor": "#FAF8F5",
+        "foregroundImage": "./assets/images/android-icon-foreground.png",
+        "backgroundImage": "./assets/images/android-icon-background.png",
+        "monochromeImage": "./assets/images/android-icon-monochrome.png"
+      },
+      "predictiveBackGestureEnabled": false
+    },
+    "web": {
+      "output": "single",
+      "favicon": "./assets/images/favicon.png"
+    },
+    "plugins": [
+      "expo-router",
+      [
+        "expo-splash-screen",
+        {
+          "backgroundColor": "#FAF8F5",
+          "image": "./assets/images/splash-icon.png",
+          "imageWidth": 120
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Ourlet utilise vos photos pour ajouter vos vêtements et votre photo d’essayage. Elles restent privées."
+        }
+      ],
+      [
+        "expo-media-library",
+        {
+          "photosPermission": "Ourlet accède à vos photos uniquement pour enregistrer les essayages que vous choisissez de conserver.",
+          "savePhotosPermission": "Ourlet enregistre dans votre galerie les essayages que vous choisissez de conserver.",
+          "granularPermissions": ["photo"]
+        }
+      ]
+    ],
+    "extra": {
+      "apiUrl": "http://localhost:4000"
+    },
+    "experiments": {
+      "reactCompiler": true
+    }
+  }
+}

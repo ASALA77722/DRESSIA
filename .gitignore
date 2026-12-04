@@ -1,0 +1,32 @@
+# Dépendances
+node_modules/
+
+# Builds et caches
+dist/
+build/
+.expo/
+.turbo/
+coverage/
+*.tsbuildinfo
+
+# Données locales (base PGlite, photos privées, secrets de développement)
+data/
+apps/api/data/
+
+# Modèles entraînés (régénérables avec tools/ml/train_garment_classifier.py)
+apps/api/models/*.onnx
+apps/api/models/*.pt
+
+# Variables d'environnement
+.env
+.env.local
+.env.*.local
+
+# Tests de bout en bout (dépendances et captures locales)
+tools/e2e/node_modules/
+tools/e2e/out/
+
+# Journaux et fichiers temporaires
+*.log
+npm-debug.log*
+.DS_Store

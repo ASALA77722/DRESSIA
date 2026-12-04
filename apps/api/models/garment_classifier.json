@@ -1,0 +1,77 @@
+{
+  "name": "garment-classifier",
+  "version": "1.0.0",
+  "dataset": "alexeygrigorev/clothing-dataset (CC0-1.0)",
+  "input": {
+    "size": 96,
+    "mean": [
+      0.485,
+      0.456,
+      0.406
+    ],
+    "std": [
+      0.229,
+      0.224,
+      0.225
+    ],
+    "layout": "NCHW",
+    "range": "0..1"
+  },
+  "classes": [
+    "Blazer",
+    "Dress",
+    "Hat",
+    "Hoodie",
+    "Longsleeve",
+    "Outwear",
+    "Pants",
+    "Polo",
+    "Shirt",
+    "Shoes",
+    "Shorts",
+    "Skirt",
+    "T-Shirt",
+    "Top"
+  ],
+  "typeToCategory": {
+    "T-Shirt": "t-shirts",
+    "Top": "t-shirts",
+    "Polo": "t-shirts",
+    "Shirt": "chemises",
+    "Longsleeve": "pulls",
+    "Hoodie": "pulls",
+    "Blazer": "vestes",
+    "Outwear": "vestes",
+    "Pants": "pantalons",
+    "Shorts": "shorts",
+    "Skirt": "jupes",
+    "Dress": "robes",
+    "Shoes": "chaussures",
+    "Hat": "accessoires"
+  },
+  "metrics": {
+    "valTop1": 0.8078,
+    "testTop1Tta": 0.7863,
+    "perClassTest": {
+      "Blazer": 0.18181818181818182,
+      "Dress": 0.5555555555555556,
+      "Hat": 0.8235294117647058,
+      "Hoodie": 0.4,
+      "Longsleeve": 0.9,
+      "Outwear": 0.7096774193548387,
+      "Pants": 0.8840579710144928,
+      "Polo": 0.5,
+      "Shirt": 0.6,
+      "Shoes": 0.9767441860465116,
+      "Shorts": 0.9354838709677419,
+      "Skirt": 0.8125,
+      "T-Shirt": 0.8712871287128713,
+      "Top": 0.5652173913043478
+    },
+    "trainSamples": 4076,
+    "valSamples": 510,
+    "testSamples": 510
+  },
+  "params": 3412870,
+  "trainedAt": "2026-12-04T11:55:11Z"
+}

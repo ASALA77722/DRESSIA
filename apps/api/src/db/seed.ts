@@ -1,0 +1,215 @@
+import type { Db } from './client';
+import { appSettings, featureFlags, plans, providerConfigs, shoppingSources } from './schema';
+
+/**
+ * Données de référence insérées au démarrage (idempotent).
+ * Les tarifs sont des HYPOTHÈSES commerciales à tester : ils sont modifiables depuis l'administration.
+ */
+export async function seedDatabase(db: Db): Promise<void> {
+  await db
+    .insert(plans)
+    .values([
+      {
+        id: 'free',
+        name: 'Gratuit',
+        kind: 'free',
+        priceCents: 0,
+        currency: 'EUR',
+        credits: 0,
+        monthlyGenerations: 3,
+        features: [
+          'Dressing personnel',
+          'Accès au shopping',
+          'Conseils du styliste (limités)',
+          '3 générations d’essayage par mois',
+        ],
+        isHypothesis: false,
+        sortOrder: 0,
+      },
+      {
+        id: 'premium_monthly',
+        name: 'Premium',
+        kind: 'subscription',
+        priceCents: 799,
+        currency: 'EUR',
+        interval: 'month',
+        credits: 0,
+        monthlyGenerations: 40,
+        features: [
+          '40 générations d’essayage par mois',
+          'Historique étendu',
+          'Suggestions personnalisées',
+          'Styliste IA avancé',
+        ],
+        // Désactivée tant que le tarif n'est pas validé et qu'aucun prestataire de paiement n'est connecté.
+        isActive: false,
+        isHypothesis: true,
+        sortOrder: 1,
+      },
+      {
+        id: 'pack_10',
+        name: '10 crédits',
+        kind: 'pack',
+        priceCents: 299,
+        currency: 'EUR',
+        credits: 10,
+        features: ['10 crédits d’essayage, sans expiration'],
+        // Désactivée tant que le tarif n'est pas validé et qu'aucun prestataire de paiement n'est connecté.
+        isActive: false,
+        isHypothesis: true,
+        sortOrder: 2,
+      },
+      {
+        id: 'pack_30',
+        name: '30 crédits',
+        kind: 'pack',
+        priceCents: 699,
+        currency: 'EUR',
+        credits: 30,
+        features: ['30 crédits d’essayage, sans expiration'],
+        // Désactivée tant que le tarif n'est pas validé et qu'aucun prestataire de paiement n'est connecté.
+        isActive: false,
+        isHypothesis: true,
+        sortOrder: 3,
+      },
+      {
+        id: 'pack_75',
+        name: '75 crédits',
+        kind: 'pack',
+        priceCents: 1299,
+        currency: 'EUR',
+        credits: 75,
+        features: ['75 crédits d’essayage, sans expiration'],
+        // Désactivée tant que le tarif n'est pas validé et qu'aucun prestataire de paiement n'est connecté.
+        isActive: false,
+        isHypothesis: true,
+        sortOrder: 4,
+      },
+    ])
+    .onConflictDoNothing();
+
+  await db
+    .insert(featureFlags)
+    .values([
+      { key: 'tryon', enabled: true, description: 'Essayage virtuel IA' },
+      { key: 'stylist_rules', enabled: true, description: 'Styliste — moteur local à règles' },
+      { key: 'stylist_llm', enabled: true, description: 'Styliste — modèles de langage (si un fournisseur est configuré)' },
+      { key: 'shopping', enabled: true, description: 'Shopping intelligent' },
+      { key: 'photo_search', enabled: true, description: 'Recherche par photographie' },
+      { key: 'outfit_suggestions', enabled: true, description: 'Suggestions de tenues' },
+      { key: 'recommendations', enabled: true, description: 'Recommandations personnalisées' },
+      { key: 'billing', enabled: true, description: 'Crédits, abonnements et achats intégrés' },
+    ])
+    .onConflictDoNothing();
+
+  await db
+    .insert(appSettings)
+    .values([
+      { key: 'free_monthly_generations', value: 3 },
+      { key: 'premium_monthly_generations', value: 40 },
+      { key: 'credits_per_generation', value: 1 },
+      { key: 'free_monthly_budget_cents', value: 5000 },
+      { key: 'usd_to_eur', value: 0.92 },
+    ])
+    .onConflictDoNothing();
+
+  // Fournisseurs d'essayage : désactivés tant qu'aucune clé n'est configurée.
+  // Coûts indicatifs relevés dans les documentations publiques (à revérifier avant tout engagement).
+  await db
+    .insert(providerConfigs)
+    .values([
+      {
+        kind: 'tryon',
+        provider: 'fashn',
+        isEnabled: false,
+        config: { model: 'tryon-v1.6', mode: 'balanced', outputFormat: 'jpeg' },
+        costPerGenerationCents: 8,
+        currency: 'USD',
+        dataRetention:
+          'Entrées base64 supprimées après traitement ; sorties base64 disponibles 60 min ; journal des requêtes conservé (sans images).',
+        trainsOnData: false,
+        notes: 'FASHN Try-On v1.6 : 1 crédit par image (≈ 0,075 $ à l’unité). Un vêtement par appel.',
+      },
+      {
+        kind: 'tryon',
+        provider: 'fashn-max',
+        isEnabled: false,
+        config: { model: 'tryon-max', outputFormat: 'jpeg' },
+        costPerGenerationCents: 30,
+        currency: 'USD',
+        dataRetention: 'Identique à FASHN v1.6 (voir documentation FASHN).',
+        trainsOnData: false,
+        notes: 'FASHN Try-On Max : 4 crédits par image (≈ 0,30 $). Prend en charge chaussures, chapeaux, sacs, bijoux.',
+      },
+      {
+        kind: 'tryon',
+        provider: 'vertex',
+        isEnabled: false,
+        config: { model: 'virtual-try-on-001', location: 'us-central1', sampleCount: 1 },
+        costPerGenerationCents: 6,
+        currency: 'USD',
+        dataRetention: 'Données non utilisées pour l’entraînement ; région UE disponible ; filigrane SynthID.',
+        trainsOnData: false,
+        notes: 'Google Vertex AI Virtual Try-On : 0,06 $ par image générée. Facturation uniquement si la requête réussit.',
+      },
+      {
+        kind: 'tryon',
+        provider: 'fal',
+        isEnabled: false,
+        config: { model: 'fal-ai/kling/v1-5/kolors-virtual-try-on-v1-5' },
+        costPerGenerationCents: 7,
+        currency: 'USD',
+        dataRetention: 'À vérifier dans les conditions fal.ai avant activation.',
+        trainsOnData: false,
+        notes: 'Kling Kolors Virtual Try-On v1.5 via fal.ai : ≈ 0,07 $ par image (768×1024).',
+      },
+      {
+        kind: 'tryon',
+        provider: 'gemini',
+        isEnabled: false,
+        config: { model: 'gemini-nano-banana-2.1', imageSize: '1K' },
+        costPerGenerationCents: 4,
+        currency: 'USD',
+        dataRetention: 'Palier payant requis : le contenu n’est pas utilisé pour améliorer les produits Google.',
+        trainsOnData: false,
+        notes: 'Gemini Nano Banana 2.1 : ≈ 0,0336 $ par image 1K. Modèle d’édition généraliste : plusieurs vêtements en un appel.',
+      },
+      {
+        kind: 'llm',
+        provider: 'gemini',
+        isEnabled: false,
+        config: { model: 'gemini-4-hydrogen' },
+        costPerGenerationCents: 0,
+        currency: 'USD',
+        dataRetention: 'Palier gratuit : le contenu peut être utilisé par Google pour améliorer ses produits.',
+        trainsOnData: true,
+        notes: 'Palier gratuit sans carte bancaire (texte uniquement). À réserver aux métadonnées du dressing, jamais aux photos.',
+      },
+      {
+        kind: 'llm',
+        provider: 'openai-compatible',
+        isEnabled: false,
+        config: { model: 'openai/gpt-oss-120b', baseUrl: 'https://api.groq.com/openai/v1' },
+        costPerGenerationCents: 0,
+        currency: 'USD',
+        dataRetention: 'Selon le fournisseur (Groq, Mistral, OpenAI…). À renseigner avant activation.',
+        trainsOnData: false,
+        notes: 'API compatible OpenAI : Groq (palier gratuit), Mistral, OpenAI, OpenRouter… Renseigner l’URL de base et le modèle.',
+      },
+    ])
+    .onConflictDoNothing();
+
+  // Sources shopping : aucune source active par défaut (aucun produit inventé).
+  await db
+    .insert(shoppingSources)
+    .values([
+      {
+        name: 'eBay Browse API',
+        kind: 'ebay',
+        isEnabled: false,
+        config: { marketplace: 'EBAY_FR' },
+        status: 'never_synced',
+      },
+    ])
+    .onConflictDoNothing();
+}

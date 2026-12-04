@@ -1,0 +1,227 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { eq } from 'drizzle-orm';
+import Stripe from 'stripe';
+import { payments, users } from '../src/db/schema';
+import { createTestServer, registerUser, type TestServer } from './helpers';
+
+describe('paiements, crédits et administration', () => {
+  let server: TestServer;
+  let token: string;
+  let userId: string;
+
+  beforeAll(async () => {
+    server = await createTestServer({ secrets: { stripeSecretKey: 'sk_test_fake', stripeWebhookSecret: 'whsec_test_secret' } });
+    ({ token, userId } = await registerUser(server, 'paiement@exemple.fr'));
+  });
+  afterAll(async () => server.close());
+
+  const auth = () => ({ authorization: `Bearer ${token}` });
+
+  it('affiche les offres avec leurs hypothèses', async () => {
+    const res = await server.app.inject({ method: 'GET', url: '/api/v1/billing/plans', headers: auth() });
+    expect(res.statusCode).toBe(200);
+    const body = res.json() as {
+      plans: Array<{ id: string; priceCents: number; isHypothesis: boolean; kind: string }>;
+      upcoming: Array<{ id: string; priceCents: number; isHypothesis: boolean; kind: string }>;
+    };
+    // Seule l'offre gratuite est active ; les offres payantes sont des hypothèses désactivées, non achetables.
+    expect(body.plans.map((p) => p.id)).toEqual(['free']);
+    expect(body.upcoming.map((p) => p.id)).toEqual(['premium_monthly', 'pack_10', 'pack_30', 'pack_75']);
+    expect(body.upcoming.find((p) => p.id === 'premium_monthly')!.priceCents).toBe(799);
+    expect(body.upcoming.find((p) => p.id === 'pack_75')!.priceCents).toBe(1299);
+    expect(body.upcoming.every((p) => p.isHypothesis)).toBe(true);
+    expect(res.json().notice).toContain('hypothèses');
+    expect(res.json().paymentMethods.web).toBe('stripe');
+    expect(res.json().paymentMethods.mobile).toBeNull();
+  });
+
+  it('crédite un pack une seule fois même si le webhook est rejoué', async () => {
+    await server.handle.db.insert(payments).values({
+      userId,
+      provider: 'stripe',
+      externalId: 'cs_test_1',
+      planId: 'pack_10',
+      amountCents: 299,
+      currency: 'EUR',
+      status: 'pending',
+      idempotencyKey: 'stripe:session:cs_test_1',
+    });
+    const event = {
+      id: 'evt_test_1',
+      object: 'event',
+      type: 'checkout.session.completed',
+      data: {
+        object: {
+          id: 'cs_test_1',
+          object: 'checkout.session',
+          metadata: { userId, planId: 'pack_10' },
+          amount_total: 299,
+          currency: 'eur',
+          mode: 'payment',
+        },
+      },
+    };
+    const payload = JSON.stringify(event);
+    const stripe = new Stripe('sk_test_fake');
+    const header = stripe.webhooks.generateTestHeaderString({ payload, secret: 'whsec_test_secret' });
+
+    const bad = await server.app.inject({
+      method: 'POST',
+      url: '/api/v1/billing/webhook/stripe',
+      headers: { 'content-type': 'application/json', 'stripe-signature': 't=1,v1=deadbeef' },
+      payload,
+    });
+    expect(bad.statusCode).toBe(400);
+    expect(bad.json().error.code).toBe('INVALID_SIGNATURE');
+
+    for (let i = 0; i < 2; i++) {
+      const res = await server.app.inject({
+        method: 'POST',
+        url: '/api/v1/billing/webhook/stripe',
+        headers: { 'content-type': 'application/json', 'stripe-signature': header },
+        payload,
+      });
+      expect(res.statusCode).toBe(200);
+    }
+
+    const credits = await server.app.inject({ method: 'GET', url: '/api/v1/billing/credits', headers: auth() });
+    expect(credits.json().balance).toBe(10);
+    expect(credits.json().history).toHaveLength(1);
+    expect(credits.json().history[0].reason).toBe('purchase');
+
+    const [payment] = await server.handle.db.select().from(payments).where(eq(payments.externalId, 'cs_test_1'));
+    expect(payment!.status).toBe('succeeded');
+    const history = await server.app.inject({ method: 'GET', url: '/api/v1/billing/payments', headers: auth() });
+    expect(history.json().payments[0].amountCents).toBe(299);
+  });
+
+  it('traite les achats intégrés RevenueCat avec signature', async () => {
+    const server2 = await createTestServer({ secrets: { revenueCatWebhookSecret: 'rc_secret' } });
+    const { token: t2, userId: u2 } = await registerUser(server2, 'mobile@exemple.fr');
+    const payload = {
+      event: {
+        type: 'NON_RENEWING_PURCHASE',
+        app_user_id: u2,
+        product_id: 'pack_30',
+        transaction_id: 'txn-1',
+        store: 'APP_STORE',
+        environment: 'SANDBOX',
+      },
+    };
+    const denied = await server2.app.inject({ method: 'POST', url: '/api/v1/billing/webhook/revenuecat', payload });
+    expect(denied.statusCode).toBe(401);
+
+    for (let i = 0; i < 2; i++) {
+      const ok = await server2.app.inject({
+        method: 'POST',
+        url: '/api/v1/billing/webhook/revenuecat',
+        headers: { authorization: 'Bearer rc_secret' },
+        payload,
+      });
+      expect(ok.statusCode).toBe(200);
+    }
+    const credits = await server2.app.inject({ method: 'GET', url: '/api/v1/billing/credits', headers: { authorization: `Bearer ${t2}` } });
+    expect(credits.json().balance).toBe(30);
+
+    const subscription = {
+      event: { type: 'INITIAL_PURCHASE', app_user_id: u2, product_id: 'premium_monthly', original_transaction_id: 'orig-1', expiration_at_ms: Date.now() + 86_400_000, store: 'PLAY_STORE' },
+    };
+    const sub = await server2.app.inject({
+      method: 'POST',
+      url: '/api/v1/billing/webhook/revenuecat',
+      headers: { authorization: 'Bearer rc_secret' },
+      payload: subscription,
+    });
+    expect(sub.statusCode).toBe(200);
+    const state = await server2.app.inject({ method: 'GET', url: '/api/v1/billing/subscription', headers: { authorization: `Bearer ${t2}` } });
+    expect(state.json().plan).toBe('premium');
+    expect(state.json().subscription.status).toBe('active');
+
+    const expired = await server2.app.inject({
+      method: 'POST',
+      url: '/api/v1/billing/webhook/revenuecat',
+      headers: { authorization: 'Bearer rc_secret' },
+      payload: { event: { ...subscription.event, type: 'EXPIRATION' } },
+    });
+    expect(expired.statusCode).toBe(200);
+    const after = await server2.app.inject({ method: 'GET', url: '/api/v1/billing/subscription', headers: { authorization: `Bearer ${t2}` } });
+    expect(after.json().plan).toBe('free');
+    await server2.close();
+  });
+
+  it('ne simule aucun paiement quand Stripe n’est pas configuré', async () => {
+    const server2 = await createTestServer();
+    const { token: t2 } = await registerUser(server2, 'sanspaiement@exemple.fr');
+    const res = await server2.app.inject({
+      method: 'POST',
+      url: '/api/v1/billing/checkout',
+      headers: { authorization: `Bearer ${t2}` },
+      payload: { planId: 'pack_10' },
+    });
+    expect(res.statusCode).toBe(503);
+    expect(res.json().error.code).toBe('BILLING_UNAVAILABLE');
+    const plans = await server2.app.inject({ method: 'GET', url: '/api/v1/billing/plans', headers: { authorization: `Bearer ${t2}` } });
+    expect(plans.json().paymentMethods.web).toBeNull();
+    await server2.close();
+  });
+
+  it('réserve l’administration aux comptes autorisés', async () => {
+    const denied = await server.app.inject({ method: 'GET', url: '/api/v1/admin/metrics', headers: auth() });
+    expect(denied.statusCode).toBe(403);
+
+    await server.handle.db.update(users).set({ role: 'admin' }).where(eq(users.id, userId));
+    const metrics = await server.app.inject({ method: 'GET', url: '/api/v1/admin/metrics', headers: auth() });
+    expect(metrics.statusCode).toBe(200);
+    const body = metrics.json();
+    expect(body.users.total).toBeGreaterThanOrEqual(1);
+    expect(body.revenue.succeededEurCents).toBe(299);
+    expect(body.credits.outstanding).toBe(10);
+    expect(body.providers.length).toBe(7);
+
+    const userList = await server.app.inject({ method: 'GET', url: '/api/v1/admin/users?q=paiement', headers: auth() });
+    expect(userList.json().users).toHaveLength(1);
+    expect(userList.json().users[0].credits).toBe(10);
+
+    const key = '11111111-1111-4111-8111-111111111111';
+    for (let i = 0; i < 2; i++) {
+      const grant = await server.app.inject({
+        method: 'POST',
+        url: `/api/v1/admin/users/${userId}/credits`,
+        headers: auth(),
+        payload: { amount: 5, description: 'Geste commercial', idempotencyKey: key },
+      });
+      expect(grant.statusCode).toBe(200);
+    }
+    const credits = await server.app.inject({ method: 'GET', url: '/api/v1/billing/credits', headers: auth() });
+    expect(credits.json().balance).toBe(15);
+
+    const provider = await server.app.inject({
+      method: 'PUT',
+      url: '/api/v1/admin/providers/tryon/fashn',
+      headers: auth(),
+      payload: { isEnabled: true, secret: 'sk-secret-value', costPerGenerationCents: 8 },
+    });
+    expect(provider.statusCode).toBe(200);
+    expect(provider.json().provider.ready).toBe(true);
+    expect(provider.json().provider.secretMasked).toBe('sk-s••••••••alue');
+    expect(provider.body).not.toContain('sk-secret-value');
+
+    const training = await server.app.inject({
+      method: 'PUT',
+      url: '/api/v1/admin/providers/tryon/fashn',
+      headers: auth(),
+      payload: { trainsOnData: true },
+    });
+    expect(training.statusCode).toBe(400);
+
+    const flag = await server.app.inject({ method: 'PUT', url: '/api/v1/admin/flags/tryon', headers: auth(), payload: { enabled: false } });
+    expect(flag.statusCode).toBe(200);
+    const home = await server.app.inject({ method: 'GET', url: '/api/v1/home', headers: auth() });
+    expect(home.json().quickActions.tryon.available).toBe(false);
+
+    const audit = await server.app.inject({ method: 'GET', url: '/api/v1/admin/audit', headers: auth() });
+    const actions = (audit.json().audit as Array<{ action: string }>).map((a) => a.action);
+    expect(actions).toContain('admin.credits.grant');
+    expect(actions).toContain('admin.provider.update');
+  });
+});
