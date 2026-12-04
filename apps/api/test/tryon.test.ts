@@ -62,7 +62,7 @@ describe('essayage virtuel et crédits', () => {
   }
 
   const enable = (provider: string, secret: string, config: Record<string, unknown> = {}) =>
-    server.ctx.providers.save('tryon', provider, { isEnabled: true, secret, config: { pollIntervalMs: 1, ...config } }, null);
+    server.ctx.providers.save('tryon', provider, { isEnabled: true, secret, config: { pollIntervalMs: 1, statusMinIntervalMs: 0, ...config } }, null);
 
   const disable = (provider: string) => server.ctx.providers.save('tryon', provider, { isEnabled: false }, null);
 
@@ -99,7 +99,7 @@ describe('essayage virtuel et crédits', () => {
       method: 'POST',
       url: '/api/v1/tryon',
       headers: auth(),
-      payload: { personFileId, garmentIds: [topId] },
+      payload: { personFileId, garmentIds: [topId], confirm: true },
     });
     expect(res.statusCode).toBe(503);
     expect(res.json().error.code).toBe('TRYON_UNAVAILABLE');
@@ -125,7 +125,7 @@ describe('essayage virtuel et crédits', () => {
       method: 'POST',
       url: '/api/v1/tryon',
       headers: auth(),
-      payload: { personFileId, garmentIds: [topId] },
+      payload: { personFileId, garmentIds: [topId], confirm: true },
     });
     expect(res.statusCode).toBe(503);
     expect(res.json().error.code).toBe('TRYON_SPEND_LOCKED');
@@ -159,7 +159,7 @@ describe('essayage virtuel et crédits', () => {
       method: 'POST',
       url: '/api/v1/tryon',
       headers: auth(),
-      payload: { personFileId, garmentIds: [topId, otherTopId] },
+      payload: { personFileId, garmentIds: [topId, otherTopId], confirm: true },
     });
     expect(duplicate.statusCode).toBe(400);
     expect(duplicate.json().error.code).toBe('DUPLICATE_SLOT');
@@ -168,7 +168,7 @@ describe('essayage virtuel et crédits', () => {
       method: 'POST',
       url: '/api/v1/tryon',
       headers: auth(),
-      payload: { personFileId, garmentIds: ['00000000-0000-4000-8000-000000000000'] },
+      payload: { personFileId, garmentIds: ['00000000-0000-4000-8000-000000000000'], confirm: true },
     });
     expect(unknown.statusCode).toBe(400);
     expect(unknown.json().error.code).toBe('UNKNOWN_GARMENT');
@@ -192,7 +192,7 @@ describe('essayage virtuel et crédits', () => {
       method: 'POST',
       url: '/api/v1/tryon',
       headers: auth(),
-      payload: { personFileId, garmentIds: [topId, bottomId] },
+      payload: { personFileId, garmentIds: [topId, bottomId], confirm: true },
     });
     expect(created.statusCode).toBe(202);
     const job = await waitForJob(created.json().job.id);
@@ -234,7 +234,7 @@ describe('essayage virtuel et crédits', () => {
       method: 'POST',
       url: '/api/v1/tryon',
       headers: auth(),
-      payload: { personFileId, garmentIds: [topId] },
+      payload: { personFileId, garmentIds: [topId], confirm: true },
     });
     expect(created.statusCode).toBe(202);
     const job = await waitForJob(created.json().job.id);
@@ -259,7 +259,7 @@ describe('essayage virtuel et crédits', () => {
       method: 'POST',
       url: '/api/v1/tryon',
       headers: auth(),
-      payload: { personFileId, garmentIds: [topId, bottomId] },
+      payload: { personFileId, garmentIds: [topId, bottomId], confirm: true },
     });
     expect(created.statusCode).toBe(202);
     const job = await waitForJob(created.json().job.id);
@@ -276,12 +276,12 @@ describe('essayage virtuel et crédits', () => {
       method: 'POST',
       url: '/api/v1/tryon',
       headers: auth(),
-      payload: { personFileId, garmentIds: [topId] },
+      payload: { personFileId, garmentIds: [topId], confirm: true },
     });
     expect(broke.statusCode).toBe(402);
     expect(broke.json().error.code).toBe('INSUFFICIENT_CREDITS');
 
-    const retry = await server.app.inject({ method: 'POST', url: `/api/v1/tryon/${job.id}/retry`, headers: auth() });
+    const retry = await server.app.inject({ method: 'POST', url: `/api/v1/tryon/${job.id}/retry`, headers: auth(), payload: { confirm: true } });
     expect(retry.statusCode).toBe(402);
   });
 
@@ -303,12 +303,12 @@ describe('essayage virtuel et crédits', () => {
       method: 'POST',
       url: '/api/v1/tryon',
       headers: auth(),
-      payload: { personFileId, garmentIds: [bottomId] },
+      payload: { personFileId, garmentIds: [bottomId], confirm: true },
     });
     const failed = await waitForJob(first.json().job.id);
     expect(failed.status).toBe('failed');
 
-    const again = await server.app.inject({ method: 'POST', url: `/api/v1/tryon/${failed.id}/retry`, headers: auth() });
+    const again = await server.app.inject({ method: 'POST', url: `/api/v1/tryon/${failed.id}/retry`, headers: auth(), payload: { confirm: true } });
     expect(again.statusCode).toBe(202);
     expect(again.json().job.id).not.toBe(failed.id);
     const retried = await waitForJob(again.json().job.id);
@@ -321,7 +321,7 @@ describe('essayage virtuel et crédits', () => {
     const otherAuth = { authorization: `Bearer ${other.token}` };
     const person = await uploadFile(server, other.token, 'person', await solidImage('#D9B99B', 300, 600));
     const garmentId = await addGarment('t-shirts', 'bleu', 'T-shirt', '#2F6FB5', other.token);
-    const payload = { personFileId: person.id, garmentIds: [garmentId] };
+    const payload = { personFileId: person.id, garmentIds: [garmentId], confirm: true };
 
     server.ctx.fetchImpl = fashnMock();
 
@@ -363,7 +363,7 @@ describe('essayage virtuel et crédits', () => {
       method: 'POST',
       url: '/api/v1/tryon',
       headers: otherAuth,
-      payload: { personFileId: person.id, garmentIds: [top, bottom] },
+      payload: { personFileId: person.id, garmentIds: [top, bottom], confirm: true },
     });
     expect(created.statusCode).toBe(202);
     const job = await waitForJob(created.json().job.id, other.token);
@@ -413,7 +413,7 @@ describe('essayage virtuel et crédits', () => {
       method: 'POST',
       url: '/api/v1/tryon',
       headers: auth(),
-      payload: { personFileId, garmentIds: [topId, bottomId, shoesId] },
+      payload: { personFileId, garmentIds: [topId, bottomId, shoesId], confirm: true },
     });
     expect(created.statusCode).toBe(202);
     const job = await waitForJob(created.json().job.id);
@@ -455,7 +455,7 @@ describe('essayage virtuel et crédits', () => {
       method: 'POST',
       url: '/api/v1/tryon',
       headers: auth(),
-      payload: { personFileId, garmentIds: [topId] },
+      payload: { personFileId, garmentIds: [topId], confirm: true },
     });
     expect(created.statusCode).toBe(202);
     const job = await waitForJob(created.json().job.id);
@@ -490,7 +490,7 @@ describe('essayage virtuel et crédits', () => {
       method: 'POST',
       url: '/api/v1/tryon',
       headers: otherAuth,
-      payload: { personFileId: person.id, garmentIds: [top] },
+      payload: { personFileId: person.id, garmentIds: [top], confirm: true },
     });
     expect(created.statusCode).toBe(202);
     const job = await waitForJob(created.json().job.id, other.token);
@@ -522,7 +522,7 @@ describe('essayage virtuel et crédits', () => {
       method: 'POST',
       url: '/api/v1/tryon',
       headers: otherAuth,
-      payload: { personFileId: person.id, garmentIds: [top], provider: 'fashn-max' },
+      payload: { personFileId: person.id, garmentIds: [top], provider: 'fashn-max', confirm: true },
     });
     expect(ignored.statusCode).toBe(202);
     const job = await waitForJob(ignored.json().job.id, other.token);
@@ -533,7 +533,7 @@ describe('essayage virtuel et crédits', () => {
       method: 'POST',
       url: '/api/v1/tryon',
       headers: auth(),
-      payload: { personFileId, garmentIds: [topId], provider: 'fashn-max' },
+      payload: { personFileId, garmentIds: [topId], provider: 'fashn-max', confirm: true },
     });
     expect(forced.statusCode).toBe(503);
     expect(forced.json().error.code).toBe('TRYON_UNAVAILABLE');
@@ -543,7 +543,7 @@ describe('essayage virtuel et crédits', () => {
       method: 'POST',
       url: '/api/v1/tryon',
       headers: auth(),
-      payload: { personFileId, garmentIds: [topId], provider: 'fashn-max' },
+      payload: { personFileId, garmentIds: [topId], provider: 'fashn-max', confirm: true },
     });
     expect(forcedOk.statusCode).toBe(202);
     const forcedJob = await waitForJob(forcedOk.json().job.id);
@@ -561,7 +561,7 @@ describe('essayage virtuel et crédits', () => {
       method: 'POST',
       url: '/api/v1/tryon',
       headers: auth(),
-      payload: { personFileId, garmentIds: [bottomId] },
+      payload: { personFileId, garmentIds: [bottomId], confirm: true },
     });
     expect(created.statusCode).toBe(202);
     const job = await waitForJob(created.json().job.id);

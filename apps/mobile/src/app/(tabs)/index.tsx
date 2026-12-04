@@ -4,7 +4,7 @@ import { Pressable, RefreshControl, ScrollView, View } from 'react-native';
 import { apiRequest, errorMessage } from '@/api/client';
 import { useApiQuery } from '@/api/hooks';
 import type { HomeData, Outfit, Proposal } from '@/api/types';
-import { GarmentCard, ProposalCard, RemoteImage } from '@/components/garment';
+import { GarmentCard, ProposalCard, RemoteImage, SimulatedBadge } from '@/components/garment';
 import { useToast } from '@/components/toast';
 import { Banner, Button, Card, EmptyState, LinkButton, Loading, Row, Screen, SectionTitle, Txt } from '@/components/ui';
 import { useAuth } from '@/store/auth';
@@ -113,7 +113,10 @@ export default function HomeScreen() {
             .filter((j) => j.resultUrl)
             .map((job) => (
               <Pressable key={job.id} onPress={() => router.push({ pathname: '/tryon/[id]', params: { id: job.id } })} style={{ width: 132, gap: 6 }}>
-                <RemoteImage uri={job.resultUrl} style={{ width: 132, height: 176, borderRadius: 16 }} />
+                <View>
+                  <RemoteImage uri={job.resultUrl} style={{ width: 132, height: 176, borderRadius: 16 }} />
+                  {job.simulated ? <SimulatedBadge /> : null}
+                </View>
                 <Txt variant="caption" color={colors.textMuted} numberOfLines={1}>{job.garments.map((g) => g.name).join(' + ')}</Txt>
               </Pressable>
             ))}

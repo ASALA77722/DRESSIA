@@ -82,14 +82,33 @@ classes faibles (blazers, sweat-shirts, polos) doivent être améliorées avant 
 
 ### 2.4 Vérifications effectuées
 
-- 93 tests API (base en mémoire, images réelles, envois multipart, courriels simulés) et 14 tests
-  mobiles ; la vérification des types passe sur les deux applications.
+- 140 tests API (15 fichiers ; base en mémoire, images réelles, envois multipart, courriels
+  simulés) et 47 tests mobiles (9 suites) ; la vérification des types passe sur les deux
+  applications.
+- Essayage : erreurs de l'API FASHN (401, 429, 400, 500, erreurs d'exécution, sortie expirée, délai
+  dépassé), limites de débit, plafond de dépense mensuel, confirmation explicite, contrôle des
+  dimensions d'image, protection des images résultat, suppression, faux fournisseur local.
+- Limite de débit de l'API : réponse `429` au format JSON lisible (une réponse `500` a été corrigée).
+- Parcours d'essayage vérifié dans Chromium sur le faux fournisseur local, sans appel réseau ni
+  dépense : photo et vêtement, confirmation refusée (aucune requête) puis acceptée, résultat simulé,
+  pastille « SIMULÉ » sur l'accueil, enregistrement de l'image, relance, comparaison des deux
+  résultats, suppression (image effacée du serveur), administration du plafond de dépense.
+- Audit de l'essayage (décembre 2026), corrigé et couvert par des tests : le faux fournisseur reste
+  impossible en production (`NODE_ENV=production` avec `TRYON_FAKE_PROVIDER=1` : activation refusée,
+  fournisseur jamais opérationnel, aucun travail créé) ; le plafond et le verrou sont revérifiés
+  juste avant chaque appel, y compris un appel de repli, et la création est atomique (créations
+  simultanées) ; le plafond et le verrou ne peuvent pas être modifiés par l'écriture générique d'un
+  réglage (`PROTECTED_SETTING`) ; les signatures d'URL de photos privées ne sont plus journalisées ;
+  la mise en cache des images ne dépasse pas la durée de validité de leur URL signée ; l'écran de
+  comparaison montre toujours deux essayages différents.
 - Outils de qualité des essayages (`tools/quality`) vérifiés de bout en bout sur un faux fournisseur,
   sans appel réseau ni dépense : campagne complète, graine 42, coûts, notation.
-- Trois scénarios de bout en bout dans Chromium sans affichage (`tools/e2e`) : inscription et ajout
-  de trois vêtements avec détection automatique, fonctionnalités d'un compte rempli (styliste,
-  tenues, catégories, shopping, essayage, profil, crédits, préférences, confidentialité,
-  administration), relais des requêtes API par le serveur de développement. Tous passent.
+- Quatre scénarios de bout en bout dans Chromium sans affichage (`tools/e2e`, 40 étapes) :
+  inscription et ajout de trois vêtements avec détection automatique, fonctionnalités d'un compte
+  rempli (styliste, tenues, catégories, shopping, essayage, profil, crédits, préférences,
+  confidentialité, administration), relais des requêtes API par le serveur de développement, et
+  parcours d'essayage simulé. Tous passent ; chacun renvoie un code de sortie non nul dès qu'une
+  étape échoue.
 - Persistance vérifiée après redémarrage de l'API.
 
 **Non vérifié** : l'application sur téléphone réel, la charge, PostgreSQL en conditions réelles
@@ -99,7 +118,7 @@ classes faibles (blazers, sweat-shirts, polos) doivent être améliorées avant 
 
 | Service | État | Ce qu'il faut | Coût |
 | --- | --- | --- | --- |
-| Essayage IA | Aucun fournisseur actif, verrou de dépense actif | Un compte chez un fournisseur et une clé, puis lever le verrou | 0,034 à 0,375 USD par image |
+| Essayage IA | Aucun fournisseur externe actif, verrou de dépense actif ; outil de test local disponible (`TRYON_FAKE_PROVIDER=1`) | Un compte chez un fournisseur et une clé, puis lever le verrou | 0,034 à 0,375 USD par image ; FASHN : 0,075 USD le crédit, achat minimum 7,50 USD, aucun crédit API gratuit |
 | Styliste (texte) | Moteur à règles actif | Une clé (Gemini, Groq, Mistral, OpenAI…) | Nul à quelques euros par mois |
 | Shopping | Aucune boutique | Un compte développeur eBay | Gratuit, commission d'affiliation |
 | Paiements | Offres payantes désactivées | Comptes Stripe et RevenueCat | Commission par transaction |
@@ -170,8 +189,9 @@ Taux de change utilisé : 1 USD = 0,92 EUR.
 
 **Offre gratuite (3 générations par mois).** Coût maximal par utilisateur actif : de 0,17 € à
 0,83 € par mois. Mille utilisateurs gratuits qui consomment tout leur quota coûteraient de 170 € à
-830 € par mois. Un plafond de dépense mensuel global (`free_monthly_budget_cents`, 50 € par défaut)
-bloque les essayages gratuits au-delà ; il protège mais doit être relevé au lancement.
+830 € par mois. Un plafond de dépense mensuel global (`tryon_monthly_spend_cap_cents`, 50 USD par
+défaut, non désactivable) bloque tout appel payant au-delà, gratuit ou non ; il protège mais devra
+être relevé au lancement.
 
 **Premium (hypothèse : 7,99 € par mois, 40 générations).** Coût de revient de 2,21 € (Vertex) à
 11,04 € (FASHN Max) si l'abonné consomme tout son quota. Avec les frais de paiement (environ

@@ -1,5 +1,7 @@
+import type { AppConfig } from '../../../config';
 import { FalTryOnProvider, FAL_FASHN_MODEL, FAL_KLING_MODEL } from './fal';
 import { FashnProvider, FASHN_MAX_MODEL, FASHN_MODELS, FASHN_V16_MODEL } from './fashn';
+import { FAKE_MODEL, FAKE_PROVIDER_ID, fakeProviderAvailable, LocalFakeProvider } from './fake';
 import { GeminiTryOnProvider } from './gemini';
 import { falCallCost, fashnCallCost, geminiActualCost, geminiEstimatedCost, geminiModel, GEMINI_MODELS, type CallCost } from './pricing';
 import type { TryOnProvider, TryOnUsage } from './types';
@@ -35,6 +37,13 @@ export interface TryOnCatalogEntry {
   blockedModels: Record<string, string>;
   /** Le fournisseur accepte-t-il une graine (`seed`) pour reproduire une génération ? */
   deterministicSeed: boolean;
+  /**
+   * Fournisseur purement local (outil de test) : aucun appel réseau, aucun coût, aucun secret. Il n'est
+   * jamais choisi tant qu'un fournisseur externe est opérationnel et ne peut pas servir de repli.
+   */
+  localOnly?: boolean;
+  /** Disponibilité selon la configuration du serveur (par défaut : toujours disponible). */
+  available?: (config: AppConfig) => boolean;
   create(): TryOnProvider;
   /** Coût estimé d'un appel pour `imageCount` images envoyées (une personne + les vêtements). */
   estimateCost(config: Record<string, unknown>, imageCount: number): CallCost | null;
@@ -163,6 +172,22 @@ export const TRYON_CATALOG: TryOnCatalogEntry[] = [
     create: () => new VertexTryOnProvider(),
     estimateCost: () => ({ usd: 0.06, basis: '0,06 USD par image de sortie (tarif historique)' }),
     actualCost: () => null,
+  },
+  {
+    id: FAKE_PROVIDER_ID,
+    label: 'Faux fournisseur local (tests)',
+    status: 'active',
+    docsUrl: 'https://github.com/ASALA77722/DRESSIA',
+    secretLabel: '',
+    defaultConfig: { model: FAKE_MODEL },
+    models: [FAKE_MODEL],
+    blockedModels: {},
+    deterministicSeed: true,
+    localOnly: true,
+    available: fakeProviderAvailable,
+    create: () => new LocalFakeProvider(),
+    estimateCost: () => ({ usd: 0, basis: 'aucun coût : traitement local, aucun appel externe' }),
+    actualCost: () => ({ cost: { usd: 0, basis: 'aucun coût : traitement local, aucun appel externe' }, certain: true }),
   },
 ];
 

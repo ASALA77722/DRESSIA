@@ -1,18 +1,31 @@
-import { and, desc, eq, gte, inArray, sql } from 'drizzle-orm';
+import { and, desc, eq, gte, inArray, isNull, sql } from 'drizzle-orm';
 import { signedFileUrl, type AppContext } from '../../context';
+import type { Db } from '../../db/client';
 import { creditReservations, files, garments, tryonJobs, users, type TryOnGarmentRef, type TryOnStep } from '../../db/schema';
 import { sha256Hex } from '../../lib/crypto';
-import { allowsFallback, AppError, badRequest, notFound, ProviderError, serviceUnavailable } from '../../lib/errors';
+import { allowsFallback, AppError, badRequest, conflict, notFound, ProviderError, serviceUnavailable } from '../../lib/errors';
 import { redactText } from '../../lib/redact';
 import { processUpload } from '../files/image';
 import type { ResolvedProvider } from '../providers/registry';
 import { slotForCategory, type Slot } from '../wardrobe/catalog';
+import { tryOnEntry } from './providers/catalog';
 import { roundCostCents } from './providers/pricing';
 import type { TryOnCapabilities, TryOnResult } from './providers/types';
-import { DEFAULT_ROUTING, parseRouting, ROUTING_SETTING_KEY, SPEND_LOCK_KEY } from './routing';
+import { DEFAULT_ROUTING, DEFAULT_SPEND_CAP_CENTS, parseRouting, parseSpendCap, ROUTING_SETTING_KEY, SPEND_CAP_KEY, SPEND_LOCK_KEY } from './routing';
 
 const SLOT_ORDER: Slot[] = ['dress', 'bottom', 'top', 'outerwear', 'shoes', 'accessory'];
 const MAX_GARMENTS = 4;
+/** Exécuteur SQL : la base, ou la transaction en cours lors d'un contrôle atomique. */
+type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
+type Executor = Db | Tx;
+/**
+ * Verrou consultatif sérialisant le contrôle du plafond de dépense et l'insertion d'un travail.
+ * Il est libéré à la fin de la transaction et partagé par toutes les instances de l'API.
+ */
+const SPEND_CAP_LOCK = sql`SELECT pg_advisory_xact_lock(7391827364::bigint)`;
+/** Dimensions minimales et rapport maximal d'une photo acceptés par FASHN (documentation Try-On Max). */
+const MIN_IMAGE_SIDE = 15;
+const MAX_IMAGE_RATIO = 16;
 
 export interface CreateTryOnInput {
   personFileId: string;
@@ -29,6 +42,17 @@ interface Selection {
 }
 
 type StepInput = { image: Buffer; mimeType: string; slot: Slot; name: string };
+
+function assertImageBounds(file: { width?: number | null; height?: number | null }, label: string): void {
+  if (file.width === null || file.width === undefined || file.height === null || file.height === undefined) return;
+  if (file.width < MIN_IMAGE_SIDE || file.height < MIN_IMAGE_SIDE) {
+    throw badRequest('IMAGE_TOO_SMALL', `${label} est trop petite : ${MIN_IMAGE_SIDE} × ${MIN_IMAGE_SIDE} pixels minimum.`);
+  }
+  const ratio = file.width / file.height;
+  if (ratio > MAX_IMAGE_RATIO || ratio < 1 / MAX_IMAGE_RATIO) {
+    throw badRequest('IMAGE_ASPECT_RATIO', `${label} a un format trop allongé (de 1:${MAX_IMAGE_RATIO} à ${MAX_IMAGE_RATIO}:1).`);
+  }
+}
 
 function userMessage(err: unknown, secret?: string): { code: string; message: string } {
   if (err instanceof ProviderError) {
@@ -50,6 +74,10 @@ function userMessage(err: unknown, secret?: string): { code: string; message: st
         return { code: err.code, message: `Le service d’essayage est momentanément indisponible (configuration du fournisseur). ${none}` };
       case 'PROVIDER_RATE_LIMIT':
         return { code: err.code, message: `Le service d’essayage est très sollicité. Réessayez dans quelques instants. ${none}` };
+      case 'PROVIDER_REQUEST':
+        return { code: err.code, message: `La requête a été refusée par le fournisseur (paramètre ou image invalide). ${none}` };
+      case 'OUTPUT_EXPIRED':
+        return { code: err.code, message: `L’image générée n’est plus disponible chez le fournisseur. Relancez l’essayage. ${none}` };
       case 'TIMEOUT':
         return { code: err.code, message: `La génération a pris trop de temps. ${none}` };
       default:
@@ -69,7 +97,7 @@ export class TryOnService {
     if (!user) throw notFound('USER_NOT_FOUND', 'Compte introuvable.');
     const premium = user.plan === 'premium' && (!user.planExpiresAt || user.planExpiresAt.getTime() > Date.now());
     const limit = await this.ctx.settings.getNumber(premium ? 'premium_monthly_generations' : 'free_monthly_generations', premium ? 40 : 3);
-    const start = new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), 1));
+    const start = this.monthStart();
     const [row] = await this.ctx.db
       .select({ v: sql<number>`coalesce(sum(${tryonJobs.generations}), 0)::int` })
       .from(tryonJobs)
@@ -86,7 +114,7 @@ export class TryOnService {
    */
   private async freeBudgetRemainingCents(): Promise<number> {
     const budget = await this.ctx.settings.getNumber('free_monthly_budget_cents', 5000);
-    const start = new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), 1));
+    const start = this.monthStart();
     const [row] = await this.ctx.db
       .select({
         v: sql<number>`coalesce(sum(case when ${tryonJobs.status} in ('queued', 'processing') then ${tryonJobs.estimatedCostCents} else coalesce(${tryonJobs.actualCostCents}, 0) + coalesce(${tryonJobs.uncertainCostCents}, 0) end), 0)::float8`,
@@ -111,6 +139,71 @@ export class TryOnService {
     }
   }
 
+  /** Début du mois civil en cours (UTC). */
+  private monthStart(): Date {
+    return new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), 1));
+  }
+
+  /** Plafond de dépense mensuel de tous les essayages, toutes offres confondues (centimes USD). */
+  async spendCapCents(): Promise<number> {
+    return parseSpendCap(await this.ctx.settings.getValue(SPEND_CAP_KEY, DEFAULT_SPEND_CAP_CENTS));
+  }
+
+  /**
+   * Dépense du mois en cours, tous utilisateurs et toutes offres confondus :
+   * - `verifiedCents` : coûts certains (consommation renvoyée par le fournisseur ou tarif déterministe) ;
+   * - `uncertainCents` : coûts que le fournisseur a pu facturer sans que l'on puisse le vérifier ;
+   * - `inProgressCents` : coût estimé des travaux en cours.
+   * Un essayage supprimé par son auteur reste compté : l'image est effacée, pas la dépense.
+   */
+  async monthlySpend(
+    excludeJobId?: string,
+    db: Executor = this.ctx.db
+  ): Promise<{ verifiedCents: number; uncertainCents: number; inProgressCents: number; totalCents: number }> {
+    const rows = await db
+      .select({
+        id: tryonJobs.id,
+        status: tryonJobs.status,
+        estimated: tryonJobs.estimatedCostCents,
+        actual: tryonJobs.actualCostCents,
+        uncertain: tryonJobs.uncertainCostCents,
+      })
+      .from(tryonJobs)
+      .where(gte(tryonJobs.createdAt, this.monthStart()));
+    let verified = 0;
+    let uncertain = 0;
+    let inProgress = 0;
+    for (const row of rows) {
+      if (excludeJobId && row.id === excludeJobId) continue;
+      if (row.status === 'queued' || row.status === 'processing') inProgress += row.estimated;
+      else {
+        verified += row.actual ?? 0;
+        uncertain += row.uncertain ?? 0;
+      }
+    }
+    return {
+      verifiedCents: roundCostCents(verified),
+      uncertainCents: roundCostCents(uncertain),
+      inProgressCents: roundCostCents(inProgress),
+      totalCents: roundCostCents(verified + uncertain + inProgress),
+    };
+  }
+
+  /** Refuse un appel qui ferait dépasser le plafond de dépense mensuel. */
+  private async assertSpendCap(extraCents: number, opts: { excludeJobId?: string; incurredCents?: number; db?: Executor } = {}): Promise<void> {
+    if (!(extraCents > 0)) return;
+    const cap = await this.spendCapCents();
+    const spent = await this.monthlySpend(opts.excludeJobId, opts.db);
+    if (spent.totalCents + (opts.incurredCents ?? 0) + extraCents > cap) {
+      throw serviceUnavailable('SPEND_CAP_REACHED', 'Le plafond de dépense mensuel des essayages est atteint. Aucun crédit n’a été débité.');
+    }
+  }
+
+  /** Coût déjà engagé par les étapes d'un travail (certain et incertain). */
+  private incurredCents(steps: TryOnStep[]): number {
+    return roundCostCents(steps.reduce((sum, step) => sum + step.costCents, 0));
+  }
+
   private async loadInputs(userId: string, input: CreateTryOnInput) {
     const [person] = await this.ctx.db.select().from(files).where(and(eq(files.id, input.personFileId), eq(files.ownerId, userId)));
     if (!person) throw notFound('PERSON_PHOTO_NOT_FOUND', 'Photo personnelle introuvable.');
@@ -125,6 +218,16 @@ export class TryOnService {
       throw badRequest('DUPLICATE_SLOT', 'Choisissez un seul vêtement par emplacement (un haut, un bas, une paire de chaussures…).');
     }
     withPhoto.sort((a, b) => SLOT_ORDER.indexOf(slotForCategory(a.category)) - SLOT_ORDER.indexOf(slotForCategory(b.category)));
+
+    // Contrôle des dimensions avant tout appel : une photo trop petite ou trop allongée serait refusée
+    // par le fournisseur (InputValidationError), sans consommation de crédits mais avec un aller-retour inutile.
+    const garmentFiles = await this.ctx.db
+      .select({ id: files.id, width: files.width, height: files.height })
+      .from(files)
+      .where(inArray(files.id, withPhoto.map((g) => g.fileId!)));
+    const byId = new Map(garmentFiles.map((f) => [f.id, f]));
+    assertImageBounds(person, 'La photo personnelle');
+    for (const g of withPhoto) assertImageBounds(byId.get(g.fileId!) ?? {}, `La photo du vêtement « ${g.name} »`);
     return { person, garments: withPhoto };
   }
 
@@ -159,17 +262,26 @@ export class TryOnService {
     }
     const usable = all.filter(supports);
     if (!usable.length) return null;
+    // Un fournisseur local (outil de test) ne traite jamais une demande tant qu'un fournisseur externe
+    // est opérationnel, quelles que soient les pièces demandées : il ne doit jamais recevoir le trafic réel
+    // par erreur de configuration. Sans fournisseur externe, il reste le seul moyen de parcourir l'essayage.
+    const candidates = all.some((p) => !p.localOnly) ? usable.filter((p) => !p.localOnly) : usable;
+    if (!candidates.length) return null;
 
     const policy = parseRouting(await this.ctx.settings.getValue(ROUTING_SETTING_KEY, DEFAULT_ROUTING));
-    let primary = usable[0]!;
+    let primary = candidates[0]!;
     if (slots.length > 1 && policy.multiGarment) {
-      const mg = usable.find((p) => p.provider === policy.multiGarment);
+      const mg = candidates.find((p) => p.provider === policy.multiGarment);
       if (mg && caps(mg)!.multiGarment) primary = mg;
     }
     const multiGarment = !!caps(primary)!.multiGarment;
-    const fallbacks = policy.fallbacks
-      .map((id) => usable.find((p) => p.provider === id))
-      .filter((p): p is ResolvedProvider => !!p && p.provider !== primary.provider && !!caps(p)!.multiGarment === multiGarment);
+    // Un fournisseur local ne peut jamais servir de repli à un fournisseur externe (ni l'inverse) :
+    // un résultat simulé ne doit jamais remplacer silencieusement un vrai résultat.
+    const fallbacks = primary.localOnly
+      ? []
+      : policy.fallbacks
+          .map((id) => candidates.find((p) => p.provider === id))
+          .filter((p): p is ResolvedProvider => !!p && p.provider !== primary.provider && !!caps(p)!.multiGarment === multiGarment);
     return { primary, fallbacks, multiGarment };
   }
 
@@ -177,6 +289,12 @@ export class TryOnService {
   private estimateJobCents(selection: Selection, garmentCount: number): number {
     const imagesPerCall = selection.multiGarment ? 1 + garmentCount : 2;
     return roundCostCents(garmentCount === 0 ? 0 : (selection.multiGarment ? 1 : garmentCount) * selection.primary.estimateCost(imagesPerCall).usd * 100);
+  }
+
+  /** Coût estimé d'un appel à ce fournisseur pour `garmentCount` vêtements (une tenue = un appel, sinon un appel par vêtement). */
+  private callEstimateCents(resolved: ResolvedProvider, garmentCount: number): number {
+    const imagesPerCall = this.capabilitiesOf(resolved)?.multiGarment ? 1 + garmentCount : 2;
+    return roundCostCents(resolved.estimateCost(imagesPerCall).usd * 100);
   }
 
   async createJob(userId: string, input: CreateTryOnInput, opts: { isAdmin?: boolean } = {}): Promise<typeof tryonJobs.$inferSelect> {
@@ -200,8 +318,10 @@ export class TryOnService {
           : 'L’essayage IA n’est pas configuré : aucun fournisseur de génération n’est activé pour ces pièces. Aucun crédit n’a été débité.'
       );
     }
+    // Un fournisseur purement local ne peut rien dépenser : le verrou de dépense ne le concerne pas.
+    const local = selection.primary.localOnly && selection.fallbacks.every((f) => f.localOnly);
     // Dernier garde-fou avant toute réservation de crédits : le verrou de dépense.
-    await this.assertSpendUnlocked();
+    if (!local) await this.assertSpendUnlocked();
 
     const generations = selection.multiGarment ? 1 : list.length;
     const estimatedCostCents = this.estimateJobCents(selection, list.length);
@@ -209,7 +329,9 @@ export class TryOnService {
     let usedFreeQuota = false;
     let credits = 0;
     let reservationId: string | null = null;
-    if (quota.remaining >= generations) {
+    if (local) {
+      // Essai simulé : il ne consomme ni quota inclus ni crédits.
+    } else if (quota.remaining >= generations) {
       if (quota.plan === 'free' && (await this.freeBudgetRemainingCents()) < estimatedCostCents) {
         throw serviceUnavailable(
           'FREE_BUDGET_EXHAUSTED',
@@ -229,26 +351,33 @@ export class TryOnService {
       name: g.name,
     }));
     try {
-      const [job] = await this.ctx.db
-        .insert(tryonJobs)
-        .values({
-          userId,
-          personFileId: person.id,
-          status: 'queued',
-          provider: selection.primary.provider,
-          model: String(selection.primary.config.model ?? ''),
-          garments: refs,
-          generations: 0,
-          estimatedCostCents,
-          creditsCharged: credits,
-          usedFreeQuota,
-          reservationId,
-        })
-        .returning();
-      if (reservationId) {
-        await this.ctx.db.update(creditReservations).set({ jobId: job!.id }).where(eq(creditReservations.id, reservationId));
-      }
-      return job!;
+      return await this.ctx.db.transaction(async (tx) => {
+        // Plafond de dépense mensuel : la création est refusée si l'essai pouvait faire dépasser le plafond.
+        // Le contrôle et l'insertion sont atomiques et sérialisés : deux créations simultanées ne peuvent pas
+        // lire la même dépense et dépasser le plafond chacune de leur côté.
+        await tx.execute(SPEND_CAP_LOCK);
+        await this.assertSpendCap(estimatedCostCents, { db: tx });
+        const [job] = await tx
+          .insert(tryonJobs)
+          .values({
+            userId,
+            personFileId: person.id,
+            status: 'queued',
+            provider: selection.primary.provider,
+            model: String(selection.primary.config.model ?? ''),
+            garments: refs,
+            generations: 0,
+            estimatedCostCents,
+            creditsCharged: credits,
+            usedFreeQuota,
+            reservationId,
+          })
+          .returning();
+        if (reservationId) {
+          await tx.update(creditReservations).set({ jobId: job!.id }).where(eq(creditReservations.id, reservationId));
+        }
+        return job!;
+      });
     } catch (err) {
       if (reservationId) await this.ctx.ledger.release(reservationId);
       throw err;
@@ -265,6 +394,15 @@ export class TryOnService {
     steps: TryOnStep[]
   ): Promise<TryOnResult> {
     const impl = this.ctx.providers.tryOn(resolved.provider)!;
+    // Derniers garde-fous, immédiatement avant l'appel réseau : le verrou de dépense et le plafond ont pu
+    // changer depuis la création du travail (verrou refermé, plafond abaissé, autre travail en cours).
+    // Un fournisseur purement local ne peut rien dépenser : il n'est pas concerné.
+    if (!resolved.localOnly) {
+      if (await this.spendLocked()) {
+        throw serviceUnavailable('TRYON_SPEND_LOCKED', 'Les appels aux fournisseurs d’essayage sont verrouillés. Aucun crédit n’a été débité.');
+      }
+      await this.assertSpendCap(this.callEstimateCents(resolved, inputs.length), { excludeJobId: job.id, incurredCents: this.incurredCents(steps) });
+    }
     const started = Date.now();
     try {
       const result = await impl.generate(
@@ -275,6 +413,8 @@ export class TryOnService {
           fetchImpl: this.ctx.fetchImpl,
           timeoutMs: Number(resolved.config.timeoutMs ?? 150_000),
           pollIntervalMs: Number(resolved.config.pollIntervalMs ?? 2_500),
+          statusMinIntervalMs: Number(resolved.config.statusMinIntervalMs ?? 250),
+          allowLocal: this.ctx.config.allowFakeTryOn,
         }
       );
       const durationMs = Date.now() - started;
@@ -388,7 +528,8 @@ export class TryOnService {
       await this.fail(job, 'TRYON_UNAVAILABLE', 'Le fournisseur d’essayage n’est plus disponible. Aucun crédit n’a été débité.');
       return;
     }
-    if (await this.spendLocked()) {
+    // Un fournisseur purement local ne peut rien dépenser : le verrou de dépense ne le concerne pas.
+    if (!resolved.localOnly && (await this.spendLocked())) {
       await this.fail(job, 'TRYON_SPEND_LOCKED', 'Les appels aux fournisseurs d’essayage sont verrouillés. Aucun crédit n’a été débité.');
       return;
     }
@@ -396,6 +537,7 @@ export class TryOnService {
 
     const steps: TryOnStep[] = [];
     try {
+      if (!job.personFileId) throw new AppError(404, 'PERSON_PHOTO_NOT_FOUND', 'La photo personnelle utilisée pour cet essayage a été supprimée.');
       const [personFile] = await ctx.db.select().from(files).where(eq(files.id, job.personFileId));
       if (!personFile) throw new AppError(404, 'PERSON_PHOTO_NOT_FOUND', 'Photo personnelle introuvable.');
       let current = { image: await ctx.storage.get(personFile.storageKey), mimeType: personFile.mimeType };
@@ -415,6 +557,8 @@ export class TryOnService {
       if (selection && selection.primary.provider === resolved.provider) chain.push(...selection.fallbacks);
 
       let final: TryOnResult | null = null;
+      // Le verrou de dépense et le plafond sont revérifiés dans `callProvider`, juste avant chaque appel
+      // (y compris un appel de repli, dont le coût peut différer de celui du fournisseur principal).
       if (multiGarment) {
         final = await this.callWithFallback(job, chain, current, inputs, 0, steps);
       } else {
@@ -511,6 +655,31 @@ export class TryOnService {
     return stale.length;
   }
 
+  /**
+   * Supprime un essayage terminé : l'image générée est effacée du serveur (stockage et base). La ligne du
+   * travail est conservée, horodatée, afin que la dépense et le quota consommés ne disparaissent pas.
+   */
+  async deleteJob(userId: string, jobId: string): Promise<void> {
+    const job = await this.getJob(userId, jobId);
+    if (job.status === 'queued' || job.status === 'processing') {
+      throw conflict('JOB_IN_PROGRESS', 'Un essayage en cours ne peut pas être supprimé. Attendez la fin de la génération.');
+    }
+    if (job.resultFileId) {
+      const [file] = await this.ctx.db.select().from(files).where(eq(files.id, job.resultFileId));
+      if (file) {
+        // Le fichier est d'abord effacé du stockage : en cas d'interruption, l'image ne doit jamais rester
+        // sur le serveur après une suppression demandée. Les deux écritures en base sont ensuite atomiques.
+        await this.ctx.storage.delete(file.storageKey).catch(() => undefined);
+        await this.ctx.db.transaction(async (tx) => {
+          await tx.delete(files).where(eq(files.id, file.id));
+          await tx.update(tryonJobs).set({ deletedAt: new Date(), resultFileId: null }).where(eq(tryonJobs.id, job.id));
+        });
+        return;
+      }
+    }
+    await this.ctx.db.update(tryonJobs).set({ deletedAt: new Date(), resultFileId: null }).where(eq(tryonJobs.id, job.id));
+  }
+
   jobDto(job: typeof tryonJobs.$inferSelect, userId: string) {
     const { ctx } = this;
     return {
@@ -519,13 +688,15 @@ export class TryOnService {
       provider: job.provider,
       model: job.model,
       garments: job.garments,
-      personUrl: signedFileUrl(ctx.config.jwtSecret, job.personFileId, userId),
+      personUrl: job.personFileId ? signedFileUrl(ctx.config.jwtSecret, job.personFileId, userId) : null,
       resultUrl: job.resultFileId ? signedFileUrl(ctx.config.jwtSecret, job.resultFileId, userId) : null,
       errorCode: job.errorCode,
       errorMessage: job.errorMessage,
       generations: job.generations,
       creditsCharged: job.status === 'succeeded' ? job.creditsCharged : 0,
       usedFreeQuota: job.status === 'succeeded' && job.usedFreeQuota,
+      /** Résultat simulé par le faux fournisseur local (outil de test). */
+      simulated: job.provider ? tryOnEntry(job.provider)?.localOnly === true : false,
       steps: job.steps,
       createdAt: job.createdAt,
       startedAt: job.startedAt,
@@ -537,14 +708,17 @@ export class TryOnService {
     const rows = await this.ctx.db
       .select()
       .from(tryonJobs)
-      .where(eq(tryonJobs.userId, userId))
+      .where(and(eq(tryonJobs.userId, userId), isNull(tryonJobs.deletedAt)))
       .orderBy(desc(tryonJobs.createdAt))
       .limit(Math.min(Math.max(limit, 1), 100));
     return rows.map((j) => this.jobDto(j, userId));
   }
 
   async getJob(userId: string, jobId: string) {
-    const [job] = await this.ctx.db.select().from(tryonJobs).where(and(eq(tryonJobs.id, jobId), eq(tryonJobs.userId, userId)));
+    const [job] = await this.ctx.db
+      .select()
+      .from(tryonJobs)
+      .where(and(eq(tryonJobs.id, jobId), eq(tryonJobs.userId, userId), isNull(tryonJobs.deletedAt)));
     if (!job) throw notFound('JOB_NOT_FOUND', 'Essayage introuvable.');
     return job;
   }

@@ -9,6 +9,10 @@ export interface ProviderContext {
   fetchImpl?: FetchLike;
   timeoutMs?: number;
   pollIntervalMs?: number;
+  /** Intervalle minimal entre deux lectures de statut chez un même fournisseur (limite de débit documentée). */
+  statusMinIntervalMs?: number;
+  /** Autorise un fournisseur purement local (faux fournisseur de test) : jamais vrai en production. */
+  allowLocal?: boolean;
   signal?: AbortSignal;
 }
 

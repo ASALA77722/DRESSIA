@@ -24,6 +24,8 @@ export interface ResolvedProvider {
   currency: string;
   trainsOnData: boolean;
   dataRetention: string;
+  /** Fournisseur purement local (outil de test) : aucun appel externe, aucun coût, jamais utilisé comme repli. */
+  localOnly: boolean;
   /** Coût estimé d'un appel envoyant `imageCount` images. */
   estimateCost(imageCount?: number): CallCost;
   /** Coût réel d'un appel terminé, à partir de la consommation renvoyée par le fournisseur. */
@@ -61,6 +63,8 @@ export interface ProviderSummary {
   currency: string;
   dataRetention: string;
   trainsOnData: boolean;
+  /** Fournisseur purement local (outil de test) : aucun secret, aucune conservation externe. */
+  localOnly: boolean;
   notes: string;
 }
 
@@ -200,6 +204,8 @@ export class ProviderRegistry {
     const check = entry ? this.modelCheck(entry, config) : { allowed: true, warning: null };
     const { cost, override } = this.pricing(row, config);
     const impl = row.kind === 'tryon' ? TRYON_PROVIDERS[row.provider] : LLM_PROVIDERS[row.provider];
+    const localOnly = entry?.localOnly === true;
+    const available = entry?.available ? entry.available(this.config) : true;
     return {
       kind: row.kind,
       provider: row.provider,
@@ -210,7 +216,7 @@ export class ProviderRegistry {
       secretLabel: entry?.secretLabel ?? null,
       isEnabled: row.isEnabled,
       isDefault: row.isDefault,
-      ready: row.isEnabled && !!secret && !!impl && (entry ? entry.status === 'active' && check.allowed : true),
+      ready: row.isEnabled && !!impl && (entry ? entry.status === 'active' && check.allowed && available && (localOnly || !!secret) : !!secret),
       hasSecret: !!secret,
       secretFingerprint: secret ? secretFingerprint(secret) : null,
       config,
@@ -226,6 +232,7 @@ export class ProviderRegistry {
       currency: row.currency,
       dataRetention: row.dataRetention,
       trainsOnData: row.trainsOnData,
+      localOnly,
       notes: row.notes,
     };
   }
@@ -245,12 +252,13 @@ export class ProviderRegistry {
       kind: row.kind,
       provider: row.provider,
       config,
-      secret: this.secretOf(row)!,
+      secret: this.secretOf(row) ?? '',
       costPerGenerationCents: roundCostCents(cost.usd * 100),
       costBasis: cost.basis,
       currency: row.currency,
       trainsOnData: row.trainsOnData,
       dataRetention: row.dataRetention,
+      localOnly: entry?.localOnly === true,
       estimateCost: (imageCount = 2) => (entry ? (entry.estimateCost(config, imageCount) ?? cost) : cost),
       actualCost: (usage) => {
         const actual = entry?.actualCost(config, usage);
@@ -274,10 +282,13 @@ export class ProviderRegistry {
     const usable = rows.filter((r) => {
       if (r.kind === 'tryon') {
         const entry = tryOnEntry(r.provider);
-        return !!entry && entry.status === 'active' && !!TRYON_PROVIDERS[r.provider] && this.modelCheck(entry, this.configOf(r)).allowed;
+        if (!entry || entry.status !== 'active' || !TRYON_PROVIDERS[r.provider]) return false;
+        if (!this.modelCheck(entry, this.configOf(r)).allowed) return false;
+        if (entry.available && !entry.available(this.config)) return false;
+        return entry.localOnly === true || !!this.secretOf(r);
       }
-      return !!LLM_PROVIDERS[r.provider];
-    }).filter((r) => !!this.secretOf(r));
+      return !!LLM_PROVIDERS[r.provider] && !!this.secretOf(r);
+    });
     usable.sort((a, b) => Number(b.isDefault) - Number(a.isDefault) || a.provider.localeCompare(b.provider));
     return usable.map((r) => this.toResolved(r));
   }
@@ -313,6 +324,9 @@ export class ProviderRegistry {
     if (entry) {
       if (update.isEnabled === true && entry.status === 'retired') {
         throw badRequest('PROVIDER_RETIRED', entry.retiredReason ?? 'Ce fournisseur est retiré.');
+      }
+      if (update.isEnabled === true && entry.available && !entry.available(this.config)) {
+        throw badRequest('PROVIDER_UNAVAILABLE', 'Ce fournisseur n’est pas disponible sur ce serveur.');
       }
       if (update.trainsOnData === true) {
         throw badRequest('TRAINING_NOT_ALLOWED', 'Un fournisseur d’essayage ne peut pas être activé avec entraînement sur les photos des utilisateurs.');

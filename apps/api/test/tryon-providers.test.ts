@@ -160,9 +160,23 @@ describe('catalogue des fournisseurs', () => {
       expect(entry.create().id).toBe(entry.id);
       expect(entry.docsUrl).toMatch(/^https:\/\//);
       expect(entry.models.length).toBeGreaterThan(0);
-      if (entry.status === 'active') expect(entry.secretEnv).toBeTruthy();
+      // Un fournisseur externe actif exige une variable d'environnement pour sa clé ; le faux fournisseur local n'en a pas.
+      if (entry.status === 'active' && !entry.localOnly) expect(entry.secretEnv).toBeTruthy();
     }
     expect(tryOnEntry('inconnu')).toBeNull();
+  });
+
+  it('réserve le faux fournisseur aux tests : local, sans coût, indisponible par défaut', () => {
+    const fake = tryOnEntry('fake')!;
+    expect(fake.localOnly).toBe(true);
+    expect(fake.estimateCost({}, 2)!.usd).toBe(0);
+    expect(fake.actualCost({}, undefined)).toEqual({ cost: { usd: 0, basis: expect.stringContaining('local') }, certain: true });
+    expect(fake.create().capabilities.supportedSlots).toEqual(['top', 'bottom', 'dress', 'outerwear']);
+    // Sans TRYON_FAKE_PROVIDER=1, ou en production, il n'est jamais disponible.
+    const available = fake.available!;
+    expect(available({ allowFakeTryOn: false, isProduction: false } as never)).toBe(false);
+    expect(available({ allowFakeTryOn: true, isProduction: true } as never)).toBe(false);
+    expect(available({ allowFakeTryOn: true, isProduction: false } as never)).toBe(true);
   });
 
   it('retire l’ancien modèle Google Virtual Try-On', () => {

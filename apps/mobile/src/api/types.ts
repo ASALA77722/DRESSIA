@@ -164,17 +164,48 @@ export interface TryOnJob {
   provider: string | null;
   model: string | null;
   garments: Array<{ garmentId: string; fileId: string | null; category: string; name: string }>;
-  personUrl: string;
+  /** Null si la photo personnelle utilisée a été supprimée depuis. */
+  personUrl: string | null;
   resultUrl: string | null;
   errorCode: string | null;
   errorMessage: string | null;
   generations: number;
   creditsCharged: number;
   usedFreeQuota: boolean;
+  /** Résultat produit par le faux fournisseur local (outil de test), sans appel externe. */
+  simulated: boolean;
   steps: TryOnStep[];
   createdAt: string;
   startedAt: string | null;
   finishedAt: string | null;
+}
+
+export interface TryOnProviderStatus {
+  provider: string;
+  label: string;
+  ready: boolean;
+  /** Fournisseur local de test : aucun envoi de photo, aucun coût. */
+  simulated: boolean;
+  multiGarment: boolean;
+  supportedSlots: string[];
+  costPerGenerationCents: number;
+  costBasis: string;
+  currency: string;
+  dataRetention: string | null;
+  trainsOnData: boolean;
+}
+
+export interface TryOnStatus {
+  enabled: boolean;
+  available: boolean;
+  spendLocked: boolean;
+  /** Plafond de dépense mensuel atteint : aucun nouvel appel externe. */
+  spendCapReached: boolean;
+  /** Tous les fournisseurs opérationnels sont des outils de test locaux. */
+  simulated: boolean;
+  routing: { multiGarment: string | null; fallbacks: string[] };
+  providers: TryOnProviderStatus[];
+  message: string | null;
 }
 
 export interface PersonPhoto {

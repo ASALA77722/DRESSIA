@@ -5,11 +5,11 @@ import helmet from '@fastify/helmet';
 import multipart from '@fastify/multipart';
 import rateLimit from '@fastify/rate-limit';
 import fastifyStatic from '@fastify/static';
-import Fastify, { type FastifyInstance } from 'fastify';
+import Fastify, { type FastifyInstance, type FastifyRequest } from 'fastify';
 import { ZodError } from 'zod';
 import type { AppContext } from './context';
 import { AppError, badRequest, ProviderError } from './lib/errors';
-import { redactText } from './lib/redact';
+import { redactText, redactUrl } from './lib/redact';
 import { registerAdminRoutes } from './modules/admin/routes';
 import { registerAuthRoutes } from './modules/auth/routes';
 import { registerBillingRoutes } from './modules/billing/routes';
@@ -36,7 +36,23 @@ function isDevOrigin(origin: string): boolean {
 export async function buildApp(ctx: AppContext): Promise<FastifyInstance> {
   const { config } = ctx;
   const app = Fastify({
-    logger: config.env === 'test' ? false : { level: config.isProduction ? 'info' : 'debug' },
+    logger:
+      config.env === 'test'
+        ? false
+        : {
+            level: config.isProduction ? 'info' : 'debug',
+            // Journalisation des requêtes : la signature d'une URL de photo privée n'est jamais consignée.
+            serializers: {
+              req: (req: FastifyRequest) => ({
+                method: req.method,
+                url: redactUrl(req.url),
+                version: typeof req.headers?.['accept-version'] === 'string' ? req.headers['accept-version'] : undefined,
+                host: req.host,
+                remoteAddress: req.ip,
+                remotePort: req.socket ? req.socket.remotePort : undefined,
+              }),
+            },
+          },
     trustProxy: true,
     bodyLimit: 1_048_576,
     disableRequestLogging: config.env === 'test',
@@ -90,9 +106,17 @@ export async function buildApp(ctx: AppContext): Promise<FastifyInstance> {
   await app.register(rateLimit, {
     max: config.env === 'test' ? 1_000_000 : 300,
     timeWindow: '1 minute',
-    errorResponseBuilder: (_req, context) => ({
-      error: { code: 'RATE_LIMIT', message: `Trop de requêtes. Réessayez dans ${Math.ceil(context.ttl / 1000)} s.` },
-    }),
+    errorResponseBuilder: (_req, context) => {
+      // Le plugin lève la valeur renvoyée : ce doit être une Error, sinon Fastify la traite comme
+      // une panne interne (500 « [object Object] ») au lieu d'un 429.
+      const err = new Error(`Trop de requêtes. Réessayez dans ${Math.ceil(context.ttl / 1000)} s.`) as Error & {
+        statusCode: number;
+        code: string;
+      };
+      err.statusCode = context.statusCode;
+      err.code = 'RATE_LIMIT';
+      return err;
+    },
   });
 
   await app.register(multipart, {
@@ -152,7 +176,7 @@ export async function buildApp(ctx: AppContext): Promise<FastifyInstance> {
         level: 'error',
         code,
         message: err instanceof Error ? err.message : String(err),
-        route: `${req.method} ${req.url}`,
+        route: `${req.method} ${redactUrl(req.url)}`,
         userId: req.auth?.userId ?? null,
       });
     }
@@ -165,12 +189,15 @@ export async function buildApp(ctx: AppContext): Promise<FastifyInstance> {
     async (api) => {
       api.get('/health', async () => {
         const [tryon, llm, sources] = await Promise.all([ctx.providers.list('tryon'), ctx.providers.list('llm'), ctx.db.select().from((await import('./db/schema')).shoppingSources)]);
+        const tryonReady = tryon.filter((p) => p.ready);
         return {
           status: 'ok',
           service: `${config.brandName} API`,
           time: new Date().toISOString(),
           classifier: ctx.classifier ? `${ctx.classifier.meta.name}@${ctx.classifier.meta.version}` : null,
-          tryonReady: tryon.some((p) => p.ready),
+          tryonReady: tryonReady.length > 0,
+          /** Vrai si tous les fournisseurs d'essayage opérationnels sont des outils de test locaux (jamais en production). */
+          tryonSimulated: tryonReady.length > 0 && tryonReady.every((p) => p.localOnly),
           stylistLlmReady: llm.some((p) => p.ready),
           shoppingReady: sources.some((s) => s.isEnabled),
           mailDelivered: ctx.mailer.delivers,

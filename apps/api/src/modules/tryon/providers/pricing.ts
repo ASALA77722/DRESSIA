@@ -4,6 +4,12 @@
  *
  * Les montants sont en dollars américains hors taxes. Un coût est toujours exprimé par appel :
  * une tenue de plusieurs vêtements enchaîne plusieurs appels (ou un seul chez un fournisseur multi-vêtements).
+ *
+ * FASHN, tarif vérifié le 4 décembre 2026 (https://help.fashn.ai/plans-and-pricing/api-pricing et
+ * https://fashn.ai/pricing) : 0,075 USD par crédit à l'unité, achat minimum 7,50 USD (100 crédits),
+ * crédits valables 12 mois ; les prédictions échouées ne consomment pas de crédits. Les anciens forfaits
+ * API (paliers I à III) ne sont plus proposés aux nouveaux clients : leurs tarifs dégressifs ne concernent
+ * que les comptes déjà abonnés.
  */
 
 export interface CallCost {
@@ -18,7 +24,7 @@ export interface CallCost {
 const round = (usd: number): number => Math.round(usd * 1_000_000) / 1_000_000;
 
 // ------------------------------------------------------------------ FASHN AI
-/** Prix d'un crédit FASHN à l'unité (minimum d'achat 7,50 USD = 100 crédits). */
+/** Prix d'un crédit FASHN à l'unité, tarif public « On-Demand » (minimum d'achat 7,50 USD = 100 crédits). */
 export const FASHN_CREDIT_PRICE_USD = 0.075;
 
 /** Crédits par image pour `tryon-max` (documentation FASHN, « Credit cost »). */
@@ -40,7 +46,10 @@ export function isFashnMaxResolution(v: unknown): v is FashnMaxResolution {
   return typeof v === 'string' && (FASHN_MAX_RESOLUTIONS as string[]).includes(v);
 }
 
-/** Prix du crédit configuré (palier d'abonnement FASHN : 0,0675 / 0,0600 / 0,0488 USD). */
+/**
+ * Prix du crédit configuré. Par défaut : tarif public à l'unité (0,075 USD). L'administrateur peut renseigner
+ * un autre prix dans `creditPriceUsd` (tarif dégressif d'un ancien forfait API, propre à son compte).
+ */
 export function fashnCreditPrice(config: Record<string, unknown>): number {
   const v = Number(config.creditPriceUsd);
   return Number.isFinite(v) && v > 0 ? v : FASHN_CREDIT_PRICE_USD;

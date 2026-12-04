@@ -101,10 +101,23 @@ export function ProposalCard({
   );
 }
 
+/**
+ * Pastille « Simulé » à poser sur l'image d'un essayage produit par le faux fournisseur local.
+ * Elle accompagne le bandeau gravé dans l'image, dont le texte devient illisible en vignette.
+ */
+export function SimulatedBadge() {
+  return (
+    <View style={styles.simulated} accessibilityLabel="Essai simulé">
+      <Txt variant="caption" color="#FFFFFF" numberOfLines={1}>SIMULÉ</Txt>
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
   image: { width: '100%', height: '100%' },
   placeholder: { alignItems: 'center', justifyContent: 'center', padding: 8 },
   cardImage: { width: '100%', aspectRatio: 3 / 4, borderRadius: RADIUS.md },
   thumb: { width: 72, height: 96, borderRadius: RADIUS.sm },
   favorite: { position: 'absolute', top: 8, right: 8, width: 32, height: 32, borderRadius: 16, alignItems: 'center', justifyContent: 'center' },
+  simulated: { position: 'absolute', left: 6, bottom: 6, paddingHorizontal: 8, paddingVertical: 3, borderRadius: RADIUS.sm, backgroundColor: '#B00020' },
 });

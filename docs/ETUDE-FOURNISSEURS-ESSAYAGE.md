@@ -142,7 +142,7 @@ Le classement repose sur les documentations officielles et sur quatre benchmarks
 | --- | --- | --- |
 | Google | VTO-001 : 0,06 USD par image de sortie. Nano Banana 2.1 : 0,0336 USD (1K), 0,0504 (2K), 0,113 (4K). Gemini 3.1 Flash Image : 0,067 (1K), 0,101 (2K), 0,15 (4K). Gemini 3 Pro Image : 0,134 (1K et 2K), 0,24 (4K). | 4,5 |
 | fal.ai | Bria FIBO-Edit-1.5 : 0,04 USD. image-apps-v2 : 0,04. FLUX VTO : 0,0375 USD pour le premier mégapixel d'entrée + 0,005 par mégapixel supplémentaire (≈ 0,0475 pour deux entrées 1024² et une sortie 1024²). FASHN v1.6 : 0,075. Google VTO via fal : 0,075. | 4 |
-| FASHN AI | Crédit à 0,075 USD. v1.6 : 1 crédit. Max : 1 crédit (fast 1K) à 5 crédits (quality 4K) ; par défaut 2 crédits (balanced 1K). Paliers : 0,0675 (19 USD/mois), 0,0600 (249 USD/mois), 0,0488 (1 249 USD/mois). | 3 |
+| FASHN AI | Crédit à 0,075 USD. v1.6 : 1 crédit. Max : 1 crédit (fast 1K) à 5 crédits (quality 4K) ; par défaut 2 crédits (balanced 1K). Anciens forfaits (fermés aux nouveaux clients) : 0,0675 (19 USD/mois), 0,0600 (249 USD/mois), 0,0488 (1 249 USD/mois). | 3 |
 | Perfect Corp | 2 unités par image. Abonnement : 0,048 USD l'unité (0,096 par image), 0,046 à 10 000 unités (0,092). À l'usage : 0,055 l'unité (0,11 par image). | 3 |
 | Segmind | 0,0072 USD par seconde GPU ; ≈ 0,216 USD par génération pour v1.3 (0,452 pour v1.1). Coût variable selon la charge. | 2 |
 
@@ -252,7 +252,7 @@ Taux utilisé : 1 USD = 0,92 EUR (réglage `usd_to_eur` de DRESSIA).
 | FASHN | Try-On Max quality 2K | 0,300 | 0,276 |
 | FASHN | Try-On Max quality 4K | 0,375 | 0,345 |
 | FASHN | Try-On v1.6 | 0,075 | 0,069 |
-| FASHN | Try-On v1.6, palier 1 249 USD/mois | 0,0488 | 0,045 |
+| FASHN | Try-On v1.6, ancien forfait 1 249 USD/mois (fermé aux nouveaux clients) | 0,0488 | 0,045 |
 | Google | virtual-try-on-001 | 0,060 | 0,055 |
 | Google | Nano Banana 2.1, 1K | 0,0336 | 0,031 |
 | Google | Gemini 3.1 Flash Image, 1K | 0,067 | 0,062 |
@@ -292,7 +292,7 @@ Avec FASHN Max balanced 1K, la marge brute d'un abonné qui consomme tout son qu
 
 ### 7.1 FASHN AI
 
-- **Facturation** : 0,075 USD le crédit, minimum d'achat 7,50 USD (100 crédits), crédits valables 12 mois, achats non remboursables. Paliers mensuels : 19 USD (282 crédits), 249 USD (4 150 crédits), 1 249 USD (25 594 crédits) ; annuel = 10 mois ; les crédits à tarif réduit expirent à la fin de l'abonnement.
+- **Facturation** : 0,075 USD le crédit à l'unité, minimum d'achat 7,50 USD (100 crédits), crédits valables 12 mois, achats non remboursables (tarifs vérifiés le 4 décembre 2026 sur [fashn.ai/pricing](https://fashn.ai/pricing) et [help.fashn.ai](https://help.fashn.ai/plans-and-pricing/api-pricing)). **Aucun crédit API gratuit** : les 10 crédits offerts concernent l'application grand public, pas l'API. Les anciens forfaits API — 19 USD (282 crédits), 249 USD (4 150 crédits), 1 249 USD (25 594 crédits) par mois, soit 0,0675 / 0,0600 / 0,0488 USD le crédit — sont fermés aux nouveaux clients : leurs tarifs ne concernent que les comptes déjà abonnés. Un réapprovisionnement automatique est proposé.
 - **Échecs** : les prédictions échouées ne consomment pas de crédits ; l'en-tête `x-fashn-credits-used` indique le coût.
 - **Limites** : `/v1/run` 100 requêtes par 60 s selon la documentation, 50 par minute pour l'essayage selon la page produit (à confirmer) ; `/v1/status` 50 requêtes par 10 s ; 6 requêtes en parallèle, relevable sur demande.
 - **Rétention** : le journal des requêtes (horodatage, modèle, paramètres, URL soumises, statut) n'est pas supprimé automatiquement mais ne contient pas d'images ; les entrées base64 sont supprimées à la fin de la requête (filet de sécurité à 1 jour) ; les sorties en URL CDN sont supprimées après 3 jours, les sorties base64 après 60 minutes ; aucun endpoint de suppression (demande par e-mail à legal@fashn.ai).
@@ -360,8 +360,13 @@ Le styliste peut utiliser un modèle de langage pour rédiger ses réponses ; sa
 - **Catalogue déclaratif** (`apps/api/src/modules/tryon/providers/catalog.ts`) : une fiche par fournisseur (modèles acceptés, modèles interdits, pièces prises en charge, graine, grille tarifaire, adaptateur). Le registre, le routage, l'administration et le calcul des coûts lisent uniquement ces fiches.
 - **Routage** (`apps/api/src/modules/tryon/routing.ts`) : fournisseur des tenues à plusieurs pièces et fournisseurs de repli, modifiables dans l'administration.
 - **Verrou de dépense** : actif par défaut ; aucun appel n'est envoyé tant qu'un administrateur ne l'a pas levé.
+- **Plafond de dépense mensuel** (réglage `tryon_monthly_spend_cap_cents`, 50 USD par défaut) : global, toutes offres confondues, jamais désactivable. Il est vérifié à la création d'un essayage puis avant chaque appel ; l'administration affiche le détail (coûts vérifiés, coûts non vérifiés, travaux en cours, reste disponible).
+- **Confirmation explicite** : `POST /tryon` et `/tryon/:id/retry` exigent `confirm: true` ; l'application rappelle le fournisseur, le nombre d'appels, le coût et la conservation des images avant tout envoi, et n'envoie rien si l'utilisateur refuse.
 - **Coûts** : coût estimé avant l'appel, coût réel après (crédits FASHN, jetons Gemini), coût « non vérifié » lorsqu'une panne a pu être facturée ; chaque travail conserve ses étapes.
+- **Limites de débit et pannes** : lectures de statut espacées (250 ms par défaut), réessais sur 429 avec `Retry-After`, abandon après quatre tentatives de soumission. Une sortie base64 expirée est signalée comme un échec : aucun crédit n'est débité à l'utilisateur, mais le coût annoncé par le fournisseur reste compté dans le plafond.
+- **Suppression** : `DELETE /tryon/:id` efface l'image générée du serveur ; la ligne du travail est conservée pour que la dépense et le quota consommés restent comptés.
 - **Secrets** : chiffrés en base ou lus dans l'environnement, jamais renvoyés au client ; les journaux et les messages d'erreur sont expurgés.
+- **Faux fournisseur local** (`fake`, variable `TRYON_FAKE_PROVIDER=1`, sans effet en production) : compose la photo de la personne et le vêtement sur le serveur, sans réseau ni coût, avec un bandeau « ESSAI SIMULÉ ». Il n'est jamais choisi tant qu'un fournisseur externe est opérationnel et ne peut jamais servir de repli. C'est l'outil qui a permis de vérifier le parcours complet dans le navigateur sans aucune dépense.
 - **Tests de qualité** : `tools/quality` (section 10).
 
 ### 8.1 FASHN AI
@@ -457,8 +462,8 @@ Avec 7,50 USD chez FASHN et les 20 générations gratuites de Perfect Corp, un p
 
 ### FASHN AI
 - [Page produit API](https://fashn.ai/products/api) (1er novembre 2026)
-- [Tarifs API](https://help.fashn.ai/plans-and-pricing/api-pricing)
-- [Try-On Max](https://docs.fashn.ai/api-reference/tryon-max) · [Try-On v1.6](https://docs.fashn.ai/api-reference/tryon-v1-6)
+- [Tarifs API](https://help.fashn.ai/plans-and-pricing/api-pricing) · [Tarifs](https://fashn.ai/pricing) (4 décembre 2026)
+- [Try-On Max](https://docs.fashn.ai/api-reference/tryon-max) · [Try-On v1.6](https://docs.fashn.ai/api-reference/tryon-v1-6) · [Gestion des erreurs](https://docs.fashn.ai/api-overview/error-handling)
 - [Rétention des données et confidentialité](https://docs.fashn.ai/api-overview/data-retention-privacy) · [Fondamentaux API](https://docs.fashn.ai/api-overview/api-fundamentals) · [Cycle de vie des modèles](https://docs.fashn.ai/api-overview/model-lifecycle)
 - [Conditions d'utilisation](https://fashn.ai/legal/terms-of-service) (7 août 2026)
 - [Blog v1.6](https://fashn.ai/blog/fashn-v1-6-our-best-virtual-try-on-model-yet-now-at-864-x-1296-resolution) (3 juillet 2026)

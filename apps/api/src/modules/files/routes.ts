@@ -89,7 +89,9 @@ export function registerFileRoutes(app: FastifyInstance, ctx: AppContext, guards
 
     const etag = `"${file.sha256}"`;
     reply.header('ETag', etag);
-    reply.header('Cache-Control', 'private, max-age=86400');
+    // La mise en cache ne doit pas survivre à la validité de l'URL signée (une heure) : au-delà, une image
+    // privée ne doit plus pouvoir être relue depuis le cache d'un navigateur partagé.
+    reply.header('Cache-Control', 'private, max-age=3600');
     reply.header('X-Content-Type-Options', 'nosniff');
     if (req.headers['if-none-match'] === etag) return reply.code(304).send();
     const data = await ctx.storage.get(file.storageKey);

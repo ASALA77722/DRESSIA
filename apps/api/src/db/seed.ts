@@ -109,6 +109,8 @@ export async function seedDatabase(db: Db): Promise<void> {
       { key: 'premium_monthly_generations', value: 40 },
       { key: 'credits_per_generation', value: 1 },
       { key: 'free_monthly_budget_cents', value: 5000 },
+      // Plafond de dépense mensuel de tous les essayages, toutes offres confondues (50 USD par défaut).
+      { key: 'tryon_monthly_spend_cap_cents', value: 5000 },
       { key: 'usd_to_eur', value: 0.92 },
       // Verrou de dépense : tant qu'il vaut vrai, aucun appel n'est envoyé à un fournisseur d'essayage.
       { key: 'tryon_spend_lock', value: true },
@@ -189,6 +191,19 @@ export async function seedDatabase(db: Db): Promise<void> {
         dataRetention: 'Données non utilisées pour l’entraînement ; région UE disponible ; filigrane SynthID.',
         trainsOnData: false,
         notes: 'Ancien modèle Google Virtual Try-On : déprécié le 14 septembre 2026, retiré le 15 mars 2027. Ne peut plus être activé.',
+      },
+      {
+        kind: 'tryon',
+        provider: 'fake',
+        isEnabled: false,
+        isDefault: false,
+        config: { model: 'fake-local' },
+        // Aucun coût forcé : la fiche du catalogue porte déjà « aucun coût : traitement local ».
+        currency: 'USD',
+        dataRetention: 'Aucune : traitement local, aucune image envoyée à un tiers.',
+        trainsOnData: false,
+        notes:
+          'Outil de test : compose la photo de la personne et celle du vêtement, sans réseau ni coût, avec un bandeau « ESSAI SIMULÉ ». Exige la variable TRYON_FAKE_PROVIDER=1 (sans effet en production) ; ne peut jamais servir de repli.',
       },
       {
         kind: 'llm',

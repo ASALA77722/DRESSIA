@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { signedFileUrl, verifyFileSignature } from '../src/context';
 import { decryptSecret, encryptSecret, hashPassword, verifyPassword } from '../src/lib/crypto';
 import { validatePassword } from '../src/lib/password';
+import { redactUrl } from '../src/lib/redact';
 import { generateOutfits, harmonyScore, suggestShoesFor, type GarmentLite } from '../src/modules/outfits/rules';
 import { detectColor, deltaE2000, hexToRgb, nearestColor, rgbToLab } from '../src/modules/wardrobe/color';
 
@@ -106,6 +107,13 @@ describe('sécurité', () => {
     expect(decryptSecret(enc, key)).toBe('cle-api-secrete');
     const tampered = `${enc.slice(0, -4)}AAAA`;
     expect(() => decryptSecret(tampered, key)).toThrow();
+  });
+
+  it('masque la signature d’une URL de fichier privé avant journalisation', () => {
+    expect(redactUrl('/api/v1/files/abc?exp=1796413556&sig=nnZq2zh6G2JdeM64KtUXp7C2zWCrQXESBRK4uZLo9b4')).toBe('/api/v1/files/abc?exp=***&sig=***');
+    expect(redactUrl('/api/v1/files/abc?sig=abc')).toBe('/api/v1/files/abc?sig=***');
+    expect(redactUrl('/api/v1/tryon?limit=30')).toBe('/api/v1/tryon?limit=30');
+    expect(redactUrl('/api/v1/health')).toBe('/api/v1/health');
   });
 
   it('valide la robustesse des mots de passe', () => {

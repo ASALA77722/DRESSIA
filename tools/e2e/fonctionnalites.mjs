@@ -23,10 +23,12 @@ try {
   await step('styliste', async () => {
     await clickText(page, 'Styliste IA');
     await waitForText(page, 'Envoyer', 20000);
+    // L'historique persiste : on attend une réponse de plus que celles déjà présentes (un compte neuf n'en a aucune).
+    const replies = () => page.evaluate(() => (document.body.innerText.match(/Règles locales/g) ?? []).length);
+    const before = await replies();
     await fillField(page, 'Votre demande…', 'Que porter pour un mariage ?');
     await clickText(page, 'Envoyer');
-    // L'historique persiste : on attend une deuxième réponse du moteur à règles.
-    await page.waitForFunction(() => (document.body.innerText.match(/Règles locales/g) ?? []).length >= 2, { timeout: 30000 });
+    await page.waitForFunction((n) => (document.body.innerText.match(/Règles locales/g) ?? []).length >= n, { timeout: 30000 }, before + 1);
     await shot(page, '07-styliste');
     await clickText(page, 'Enregistrer cette tenue', { nth: -1 });
     await waitForText(page, 'Tenue enregistrée dans votre dressing.', 15000);
@@ -68,9 +70,13 @@ try {
     console.log('  message:', (await bodyText(page)).match(/Recherche impossible[\s\S]{0,240}/)?.[0].replace(/\n+/g, ' | '));
   });
 
-  await step('essayage non configuré', async () => {
+  await step('essayage : état affiché', async () => {
     await page.goto(BASE + '/tryon', { waitUntil: 'domcontentloaded' });
-    await waitForText(page, 'Essayage IA non disponible', 30000);
+    // Soit aucun fournisseur n'est configuré, soit le faux fournisseur local est activé (mode essai simulé).
+    await page.waitForFunction(
+      () => document.body.innerText.includes('Essayage IA non disponible') || document.body.innerText.includes('Mode essai simulé'),
+      { timeout: 30000 }
+    );
     await shot(page, '12-essayage');
   });
 
@@ -122,7 +128,8 @@ try {
     await shot(page, '21-admin-activite');
   });
 } catch {
-  // l'étape en échec a déjà été journalisée
+  // l'étape en échec a déjà été journalisée ; le code de sortie permet de le détecter.
+  process.exitCode = 1;
 } finally {
   report(logs);
   await browser.close();

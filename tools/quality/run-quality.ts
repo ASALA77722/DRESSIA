@@ -5,7 +5,8 @@
  * Aucun appel n'est envoyé sans autorisation explicite :
  *  - le verrou de dépense de l'API doit avoir été levé par un administrateur ;
  *  - le drapeau `--i-authorize-spend` est obligatoire ;
- *  - le coût prévu doit être inférieur au plafond `--max-cost-usd`.
+ *  - le coût prévu doit être inférieur au plafond `--max-cost-usd` ;
+ *  - le coût prévu doit rester sous le plafond de dépense mensuel de l'API (l'outil s'arrête dès qu'il est atteint).
  *
  * Exemple :
  *   npx tsx tools/quality/run-quality.ts --provider fashn --email qualite@exemple.fr --password '…' \
@@ -73,6 +74,7 @@ interface RoutingProvider {
   status: 'active' | 'retired';
   retiredReason?: string | null;
   ready: boolean;
+  localOnly: boolean;
   multiGarment: boolean;
   supportedSlots: string[];
   supportsSeed: boolean;
@@ -205,6 +207,7 @@ async function main(): Promise<void> {
   }
   const provider = routing.providers.find((p) => p.provider === args.provider);
   if (!provider) fail(`fournisseur inconnu : ${args.provider}. Disponibles : ${routing.providers.map((p) => p.provider).join(', ')}.`);
+  if (provider.localOnly) fail(`le fournisseur ${args.provider} est un outil de test local : il ne fait l'objet d'aucune campagne de qualité.`);
   if (provider.status !== 'active') fail(provider.retiredReason ?? `le fournisseur ${args.provider} est retiré.`);
   if (!provider.ready) fail(`le fournisseur ${args.provider} n’est pas opérationnel (désactivé, clé absente ou modèle non autorisé).`);
 
@@ -262,6 +265,13 @@ async function main(): Promise<void> {
   console.log(`Coût maximal prévu : ${usd(plannedCents)} (${runnable.length} cas, ${runnable.reduce((a, p) => a + p.calls, 0)} appels) — plafond : ${args.maxCostUsd.toFixed(2)} USD`);
   if (plannedCents / 100 > args.maxCostUsd) fail(`le coût prévu dépasse le plafond autorisé (${args.maxCostUsd.toFixed(2)} USD).`);
   if (!runnable.length) fail('aucun cas à exécuter.');
+  // Plafond de dépense mensuel de l'API : la campagne ne démarre pas si elle risquerait de le dépasser.
+  const spendCap = await api.request<{ capCents: number; totalCents: number; remainingCents: number }>('/admin/tryon/spend-cap');
+  if (plannedCents > spendCap.remainingCents) {
+    fail(
+      `le coût prévu (${usd(plannedCents)}) dépasse le plafond de dépense mensuel restant (${usd(spendCap.remainingCents)} sur ${usd(spendCap.capCents)}, déjà engagé : ${usd(spendCap.totalCents)}). Réduisez les cas ou ajustez le plafond dans l'administration.`
+    );
+  }
 
   // ---- crédits : la campagne ne doit pas s'arrêter faute de crédits une fois le quota gratuit épuisé.
   const quota = await api.request<{ remaining: number; credits: { available: number } }>('/tryon/quota');
@@ -338,7 +348,8 @@ async function main(): Promise<void> {
         for (const g of item.garments) ids.push(await ensureGarment(g));
         const created = await api.request<{ job: { id: string } }>('/tryon', {
           method: 'POST',
-          body: JSON.stringify({ personFileId, garmentIds: ids, provider: args.provider }),
+          // `confirm: true` : l'autorisation explicite exigée par l'API pour tout appel à un fournisseur.
+          body: JSON.stringify({ personFileId, garmentIds: ids, provider: args.provider, confirm: true }),
         });
         const job = await waitForJob(created.job.id);
         const actualCents = job.steps.filter((s) => s.costCertain !== false).reduce((a, s) => a + s.costCents, 0);
@@ -372,6 +383,11 @@ async function main(): Promise<void> {
         console.log(`  ÉCHEC   ${item.case.id}  ${entry.errorCode} — ${entry.errorMessage}`);
         if (err instanceof ApiError && err.status === 429) {
           console.warn('Limite de requêtes atteinte : attendez la fenêtre suivante avant de relancer.');
+          results.push(entry);
+          break;
+        }
+        if (err instanceof ApiError && err.code === 'SPEND_CAP_REACHED') {
+          console.warn('Plafond de dépense mensuel atteint : la campagne s’arrête, aucun appel supplémentaire n’est envoyé.');
           results.push(entry);
           break;
         }

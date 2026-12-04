@@ -66,7 +66,8 @@ try {
     if (foreign.length) throw new Error('requêtes hors origine : ' + foreign.slice(0, 3).join(', '));
   });
 } catch {
-  // l'étape en échec a déjà été journalisée
+  // l'étape en échec a déjà été journalisée ; le code de sortie permet de le détecter.
+  process.exitCode = 1;
 } finally {
   report(logs);
   await browser.close();

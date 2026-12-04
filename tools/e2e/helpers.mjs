@@ -15,6 +15,8 @@ export const FIXTURES = {
   tshirt: path.join(HERE, 'fixtures', 'tshirt.jpg'),
   pantalon: path.join(HERE, 'fixtures', 'pantalon.jpg'),
   chaussures: path.join(HERE, 'fixtures', 'chaussures.jpg'),
+  /** Silhouette de synthèse (aucune personne réelle) pour les essayages du scénario `essayage.mjs`. */
+  personne: path.join(HERE, 'fixtures', 'personne.jpg'),
 };
 
 export const BASE = process.env.E2E_BASE ?? process.argv[2] ?? 'http://localhost:8081';
@@ -58,7 +60,9 @@ export function makeStep(page) {
 }
 
 export function report(logs) {
-  console.log('LOGS:', logs.length ? `\n${[...new Set(logs)].slice(0, 40).join('\n')}` : 'aucun');
+  // La signature d'une URL de photo privée n'est jamais recopiée dans la sortie du scénario.
+  const clean = [...new Set(logs)].map((line) => line.replace(/([?&](?:sig|exp)=)[^&\s]+/g, '$1***'));
+  console.log('LOGS:', clean.length ? `\n${clean.slice(0, 40).join('\n')}` : 'aucun');
 }
 
 export async function waitForText(page, text, timeout = 120000) {

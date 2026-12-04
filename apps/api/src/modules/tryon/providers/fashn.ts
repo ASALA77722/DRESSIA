@@ -35,6 +35,61 @@ const OUTPUT_FORMATS = ['png', 'jpeg'];
 /** Erreurs d'exécution pour lesquelles FASHN recommande de réessayer (page « Error Handling »). */
 const RETRYABLE_RUNTIME_ERRORS = new Set(['ThirdPartyError', 'UnavailableError', 'PipelineError']);
 
+/** Réessais d'une soumission refusée pour dépassement de débit ou de concurrence (rien n'est facturé). */
+const MAX_SUBMIT_RETRIES = 3;
+/** Échecs consécutifs de lecture du statut avant d'abandonner (la prédiction continue chez FASHN). */
+const MAX_STATUS_FAILURES = 3;
+const MAX_BACKOFF_MS = 10_000;
+/**
+ * Intervalle minimal entre deux lectures de statut. Limite documentée de `/v1/status` : 50 requêtes par
+ * 10 secondes, partagées par toutes les générations en cours (une seule clé API).
+ */
+const DEFAULT_STATUS_MIN_INTERVAL_MS = 250;
+
+interface StatusGate {
+  next: number;
+  chain: Promise<void>;
+}
+
+const statusGates = new Map<string, StatusGate>();
+
+/**
+ * Espace les lectures de statut d'un même fournisseur : chaque appel attend que le précédent ait eu lieu
+ * depuis au moins `minIntervalMs`. Les générations concurrentes sont ainsi sérialisées sous la limite.
+ */
+export async function waitForStatusSlot(key: string, minIntervalMs: number, now: () => number = Date.now): Promise<void> {
+  if (!(minIntervalMs > 0)) return;
+  let gate = statusGates.get(key);
+  if (!gate) {
+    gate = { next: 0, chain: Promise.resolve() };
+    statusGates.set(key, gate);
+  }
+  const g = gate;
+  const run = g.chain.then(async () => {
+    const wait = g.next - now();
+    if (wait > 0) await sleep(wait);
+    g.next = now() + minIntervalMs;
+  });
+  g.chain = run.catch(() => undefined);
+  await run;
+}
+
+/** Délai avant un réessai : en-tête `Retry-After` (secondes) s'il est présent, sinon doublement de l'intervalle. */
+function backoffMs(attempt: number, interval: number, res?: Response): number {
+  const header = res?.headers.get('retry-after');
+  const retryAfter = header !== null && header !== undefined && header.trim() !== '' && Number.isFinite(Number(header)) ? Number(header) * 1000 : 0;
+  return Math.min(MAX_BACKOFF_MS, Math.max(retryAfter, interval * 2 ** attempt));
+}
+
+/** Lit le corps JSON sans consommer la réponse (pour classer une erreur avant de la lever). */
+async function peekJson(res: Response): Promise<unknown> {
+  try {
+    return await res.clone().json();
+  } catch {
+    return null;
+  }
+}
+
 /** Modèle utilisé : celui de la configuration, sinon celui associé à l'identifiant du fournisseur. */
 export function fashnModel(id: string, config: Record<string, unknown>): string {
   return String(config.model ?? (id === 'fashn-max' ? FASHN_MAX_MODEL : FASHN_V16_MODEL));
@@ -112,23 +167,35 @@ function errorMessage(error: FashnError | string | null | undefined): string | u
   return typeof error === 'string' ? undefined : error?.message;
 }
 
-/** FASHN renvoie 429 pour un quota, une concurrence excessive… mais aussi pour « OutOfCredits ». */
+/**
+ * Qualifie les erreurs de niveau API (page « Error Handling » : `{ "error": "OutOfCredits", "message": … }`).
+ * FASHN renvoie 429 pour un quota, une concurrence excessive… mais aussi pour « OutOfCredits ».
+ */
 function classify(status: number, body: unknown): { code: string; retryable: boolean } | null {
-  if (status !== 429 || !body || typeof body !== 'object') return null;
-  const error = (body as { error?: unknown }).error;
-  if (error === 'OutOfCredits') return { code: 'PROVIDER_BILLING', retryable: false };
-  if (error === 'ConcurrencyLimitExceeded' || error === 'RateLimitExceeded') return { code: 'PROVIDER_RATE_LIMIT', retryable: true };
+  if (!body || typeof body !== 'object') return null;
+  const name = errorName((body as { error?: FashnError | string | null }).error);
+  if (status === 429) {
+    if (name === 'OutOfCredits') return { code: 'PROVIDER_BILLING', retryable: false };
+    if (name === 'ConcurrencyLimitExceeded' || name === 'RateLimitExceeded') return { code: 'PROVIDER_RATE_LIMIT', retryable: true };
+    return null; // 429 sans nom reconnu : traité comme une limite de débit réessayable
+  }
+  if (status === 400) return { code: 'PROVIDER_REQUEST', retryable: false };
+  if (status === 404) return { code: 'PROVIDER_NOT_FOUND', retryable: false };
   return null;
 }
 
 /**
  * FASHN.ai — Virtual Try-On v1.6 (1 crédit/image) ou Try-On Max (1 à 5 crédits selon mode et résolution).
- * Documentation : https://docs.fashn.ai/api-reference/tryon-v1-6 et https://docs.fashn.ai/api-reference/tryon-max
+ * Documentation vérifiée le 4 décembre 2026 :
+ * - https://docs.fashn.ai/api-reference/tryon-v1-6 et https://docs.fashn.ai/api-reference/tryon-max
+ * - https://docs.fashn.ai/api-overview/api-fundamentals (authentification, `/v1/run`, `/v1/status`, limites)
+ * - https://docs.fashn.ai/api-overview/error-handling et https://docs.fashn.ai/api-overview/data-retention-privacy
  *
  * Confidentialité : les images sont envoyées en base64 (aucune URL publique) et la sortie est récupérée en
  * base64 (`return_base64`), ce qui limite sa conservation côté fournisseur à 60 minutes au lieu de 3 jours.
  * Facturation : les prédictions échouées ne consomment pas de crédits ; l'en-tête `x-fashn-credits-used`
  * du statut indique les crédits réellement consommés.
+ * Limites : `/v1/run` 100 requêtes par 60 s, `/v1/status` 50 requêtes par 10 s, 6 prédictions simultanées.
  */
 export class FashnProvider implements TryOnProvider {
   readonly id: string;
@@ -154,13 +221,26 @@ export class FashnProvider implements TryOnProvider {
     const inputs = buildFashnInputs(model, req, ctx.config);
     const estimate = fashnCallCost(model, ctx.config);
     const headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${ctx.secret}` };
+    const interval = ctx.pollIntervalMs ?? 2_000;
+    const deadline = Date.now() + (ctx.timeoutMs ?? 120_000);
+    const body = JSON.stringify({ model_name: model, inputs });
 
     let runRes: Response;
-    try {
-      runRes = await request(`${this.baseUrl}/v1/run`, { method: 'POST', headers, body: JSON.stringify({ model_name: model, inputs }) }, ctx);
-    } catch (err) {
-      // Coupure ou délai dépassé pendant l'envoi : la prédiction a pu être acceptée et facturée.
-      throw uncertainCost(err, estimate.usd);
+    for (let attempt = 0; ; attempt++) {
+      let res: Response;
+      try {
+        res = await request(`${this.baseUrl}/v1/run`, { method: 'POST', headers, body }, ctx);
+      } catch (err) {
+        // Coupure ou délai dépassé pendant l'envoi : la prédiction a pu être acceptée et facturée.
+        throw uncertainCost(err, estimate.usd);
+      }
+      // Dépassement de débit ou de concurrence : la requête est refusée (rien n'est facturé), on réessaie.
+      if (res.status === 429 && attempt < MAX_SUBMIT_RETRIES && classify(429, await peekJson(res))?.retryable) {
+        await sleep(backoffMs(attempt, interval, res));
+        continue;
+      }
+      runRes = res;
+      break;
     }
     const run = (await jsonOrThrow(this.id, runRes, { classify })) as FashnRunResponse;
     if (!run.id) {
@@ -170,22 +250,48 @@ export class FashnProvider implements TryOnProvider {
       );
     }
 
-    const deadline = Date.now() + (ctx.timeoutMs ?? 120_000);
-    const interval = ctx.pollIntervalMs ?? 2_000;
+    const statusUrl = `${this.baseUrl}/v1/status/${encodeURIComponent(run.id)}`;
     let creditsUsed: number | undefined;
+    let failures = 0;
     while (Date.now() < deadline) {
       await sleep(interval);
+      await waitForStatusSlot(this.baseUrl, ctx.statusMinIntervalMs ?? DEFAULT_STATUS_MIN_INTERVAL_MS);
       let statusRes: Response;
       try {
-        statusRes = await request(`${this.baseUrl}/v1/status/${encodeURIComponent(run.id)}`, { method: 'GET', headers }, ctx);
+        statusRes = await request(statusUrl, { method: 'GET', headers }, ctx);
       } catch (err) {
+        // Coupure pendant l'interrogation : la prédiction continue chez FASHN. On réessaie tant que le délai
+        // global le permet ; en cas d'abandon, le coût devient incertain (la prédiction a pu être facturée).
+        if (++failures > MAX_STATUS_FAILURES || Date.now() >= deadline) throw uncertainCost(err, estimate.usd);
+        await sleep(backoffMs(failures - 1, interval));
+        continue;
+      }
+      if (statusRes.status === 429 || statusRes.status >= 500) {
+        const kind = classify(statusRes.status, await peekJson(statusRes));
+        if ((kind ? kind.retryable : statusRes.status >= 500) && failures < MAX_STATUS_FAILURES && Date.now() < deadline) {
+          failures += 1;
+          await sleep(backoffMs(failures - 1, interval, statusRes));
+          continue;
+        }
+      }
+      // La prédiction a été acceptée : toute lecture de statut qui n'aboutit pas laisse le coût incertain
+      // (FASHN a pu terminer et facturer), sauf si FASHN ne connaît pas la prédiction (404).
+      if (!statusRes.ok && statusRes.status !== 404) {
+        const err = await jsonOrThrow(this.id, statusRes, { classify }).catch((e: unknown) => e);
         throw uncertainCost(err, estimate.usd);
       }
       const header = statusRes.headers.get('x-fashn-credits-used');
       if (header !== null && header.trim() !== '' && Number.isFinite(Number(header))) creditsUsed = Number(header);
       const status = (await jsonOrThrow(this.id, statusRes, { classify })) as FashnStatusResponse;
+      failures = 0;
       if (status.status === 'completed') {
         const cost = fashnCallCost(model, ctx.config, creditsUsed);
+        if (status.output?.[0] === '<base64>_expired') {
+          // Sortie base64 disponible 60 minutes seulement : la génération a été facturée, l'image est perdue.
+          throw new ProviderError('OUTPUT_EXPIRED', 'La sortie base64 de FASHN a expiré (60 minutes après la génération).', {
+            cost: { usd: cost.usd, certain: true },
+          });
+        }
         let image: { buffer: Buffer; mimeType: string };
         try {
           image = await resolveOutputImage(status.output?.[0], ctx);
@@ -209,6 +315,7 @@ export class FashnProvider implements TryOnProvider {
           retryable: RETRYABLE_RUNTIME_ERRORS.has(name),
         });
       }
+      // `starting`, `in_queue`, `processing` : la génération se poursuit.
     }
     throw new ProviderError('TIMEOUT', 'FASHN n’a pas terminé la génération à temps.', {
       retryable: true,

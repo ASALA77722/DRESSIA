@@ -278,9 +278,9 @@ export const tryonJobs = pgTable(
     userId: uuid('user_id')
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
-    personFileId: uuid('person_file_id')
-      .notNull()
-      .references(() => files.id, { onDelete: 'cascade' }),
+    // Nullable : la suppression d'une photo personnelle ne doit pas effacer les essayages déjà réalisés
+    // (ni leur image résultat). Le travail conserve alors sa référence à rien et ne peut plus être relancé.
+    personFileId: uuid('person_file_id').references(() => files.id, { onDelete: 'set null' }),
     status: text('status').$type<JobStatus>().notNull().default('queued'),
     provider: text('provider'),
     model: text('model'),
@@ -301,6 +301,11 @@ export const tryonJobs = pgTable(
     steps: jsonb('steps').$type<TryOnStep[]>().notNull().default([]),
     startedAt: timestamp('started_at', { withTimezone: true }),
     finishedAt: timestamp('finished_at', { withTimezone: true }),
+    /**
+     * Date de suppression par l'utilisateur : l'image résultat est effacée, la ligne est conservée
+     * pour que la dépense et le quota consommés restent exacts. Les travaux supprimés sont masqués.
+     */
+    deletedAt: timestamp('deleted_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   },
   (t) => [index('tryon_jobs_user_idx').on(t.userId), index('tryon_jobs_status_idx').on(t.status)]

@@ -39,6 +39,9 @@ const envSchema = z.object({
   REVENUECAT_WEBHOOK_SECRET: z.string().optional(),
   REVENUECAT_API_KEY: z.string().optional(),
   SMTP_URL: z.string().optional(),
+  // Outil de test : autorise le faux fournisseur d'essayage local (aucun appel réseau, aucun coût).
+  // Sans effet en production.
+  TRYON_FAKE_PROVIDER: z.enum(['0', '1']).default('0'),
 });
 
 export type Env = z.infer<typeof envSchema>;
@@ -62,6 +65,8 @@ export interface AppConfig {
   brandName: string;
   termsVersion: string;
   privacyVersion: string;
+  /** Le faux fournisseur d'essayage local est-il autorisé ? (variable TRYON_FAKE_PROVIDER=1, jamais en production) */
+  allowFakeTryOn: boolean;
   secrets: {
     fashnApiKey?: string;
     falKey?: string;
@@ -158,6 +163,7 @@ export function loadConfig(overrides: Partial<AppConfig> = {}, rawEnv: NodeJS.Pr
     brandName: env.BRAND_NAME,
     termsVersion: '1.0',
     privacyVersion: '1.0',
+    allowFakeTryOn: !isProduction && env.TRYON_FAKE_PROVIDER === '1',
     secrets: {
       fashnApiKey: env.FASHN_API_KEY,
       falKey: env.FAL_KEY,

@@ -108,8 +108,8 @@ describe('démarrages répétés : le seed ne crée aucun doublon', () => {
     expect(rows[0]!.id).toBe(sourceId);
     expect(await countRows(handle, plans)).toBe(5);
     expect(await countRows(handle, featureFlags)).toBe(8);
-    expect(await countRows(handle, appSettings)).toBe(6);
-    expect(await countRows(handle, providerConfigs)).toBe(8);
+    expect(await countRows(handle, appSettings)).toBe(7);
+    expect(await countRows(handle, providerConfigs)).toBe(9);
   });
 
   it('applique la contrainte d’unicité sur (kind, name) sans bloquer les autres sources', async () => {

@@ -52,3 +52,15 @@ export function sanitizeObject(value: unknown, depth = 0): unknown {
 export function looksLikeSecretKey(key: string): boolean {
   return SENSITIVE_KEY.test(key);
 }
+
+/** Paramètres d'URL qui ne doivent jamais être journalisés (signature et expiration d'une URL de photo privée). */
+const SENSITIVE_QUERY = /([?&](?:sig|exp|signature|token|access_token)=)[^&\s]*/gi;
+
+/**
+ * Masque les paramètres sensibles d'une URL avant journalisation. La signature d'une URL de fichier privé
+ * est un justificatif d'accès : la consigner dans les journaux permettrait de relire une photo pendant
+ * l'heure de validité de l'URL.
+ */
+export function redactUrl(url: string): string {
+  return url.replace(SENSITIVE_QUERY, '$1***');
+}

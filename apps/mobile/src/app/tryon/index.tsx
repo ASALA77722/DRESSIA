@@ -5,35 +5,15 @@ import { useEffect, useState } from 'react';
 import { Pressable, ScrollView, useWindowDimensions, View } from 'react-native';
 import { apiRequest, errorMessage } from '@/api/client';
 import { formatDate, useApiQuery } from '@/api/hooks';
-import type { Credits, Garment, PersonPhoto, TryOnJob } from '@/api/types';
+import type { Credits, Garment, PersonPhoto, TryOnJob, TryOnStatus } from '@/api/types';
 import { RemoteImage } from '@/components/garment';
 import { useToast } from '@/components/toast';
 import { Banner, Button, Card, Chip, EmptyState, Loading, Row, Screen, SectionTitle, Txt } from '@/components/ui';
 import { useTheme } from '@/theme/ThemeProvider';
 import { RADIUS, SPACING } from '@/theme/tokens';
 import { confirmDialog } from '@/utils/dialog';
-import { JOB_STATUS_LABELS } from '@/utils/tryon';
+import { JOB_STATUS_LABELS, launchBody, launchConfirmation } from '@/utils/tryon';
 import { pickImage, uploadImage } from '@/utils/picker';
-
-interface TryOnStatus {
-  enabled: boolean;
-  available: boolean;
-  spendLocked: boolean;
-  routing: { multiGarment: string | null; fallbacks: string[] };
-  providers: Array<{
-    provider: string;
-    label: string;
-    ready: boolean;
-    multiGarment: boolean;
-    supportedSlots: string[];
-    costPerGenerationCents: number;
-    costBasis: string;
-    currency: string;
-    dataRetention: string | null;
-    trainsOnData: boolean;
-  }>;
-  message: string | null;
-}
 
 interface Quota {
   plan: 'free' | 'premium';
@@ -128,9 +108,21 @@ export default function TryOnScreen() {
       toast.show('Choisissez au moins un vêtement.', 'error');
       return;
     }
+    // Aucun envoi sans action explicite : la confirmation rappelle le fournisseur, le nombre d'appels et le coût.
+    const confirmation = launchConfirmation({
+      providerLabel: readyProvider?.label ?? 'le fournisseur d’essayage',
+      simulated: readyProvider?.simulated === true,
+      garmentCount: selected.length,
+      calls,
+      costPerGenerationCents: readyProvider?.costPerGenerationCents ?? 0,
+      currency: readyProvider?.currency ?? 'USD',
+      dataRetention: readyProvider?.dataRetention ?? null,
+      trainsOnData: readyProvider?.trainsOnData === true,
+    });
+    if (!(await confirmDialog(confirmation.title, confirmation.message, confirmation.confirmLabel, false))) return;
     setLaunching(true);
     try {
-      const res = await apiRequest<{ job: TryOnJob }>('/tryon', { method: 'POST', body: { personFileId, garmentIds: selected } });
+      const res = await apiRequest<{ job: TryOnJob }>('/tryon', { method: 'POST', body: launchBody(personFileId, selected) });
       void queryClient.invalidateQueries({ queryKey: ['tryon', 'jobs'] });
       void queryClient.invalidateQueries({ queryKey: ['tryon', 'quota'] });
       router.push({ pathname: '/tryon/[id]', params: { id: res.job.id } });
@@ -150,8 +142,14 @@ export default function TryOnScreen() {
       {!available ? (
         <Banner
           tone="warning"
-          title="Essayage IA non disponible"
+          title={status.data?.spendCapReached ? 'Plafond de dépense atteint' : 'Essayage IA non disponible'}
           message={status.data?.message ?? 'Aucun fournisseur de génération n’est configuré. Aucun résultat n’est simulé.'}
+        />
+      ) : status.data?.simulated ? (
+        <Banner
+          tone="info"
+          title="Mode essai simulé"
+          message="Aucun fournisseur externe n’est configuré : l’image est composée sur le serveur, sans envoi de vos photos ni coût. Le résultat porte la mention « ESSAI SIMULÉ »."
         />
       ) : (
         <Card style={{ gap: 4 }}>
@@ -290,6 +288,7 @@ export default function TryOnScreen() {
                 <Txt variant="title" numberOfLines={1}>{job.garments.map((g) => g.name).join(' + ')}</Txt>
                 <Txt variant="caption" color={job.status === 'failed' ? colors.danger : job.status === 'succeeded' ? colors.success : colors.textMuted}>
                   {JOB_STATUS_LABELS[job.status]}
+                  {job.simulated ? ' · simulé' : ''}
                 </Txt>
                 <Txt variant="caption" color={colors.textMuted}>{formatDate(job.createdAt)}</Txt>
               </View>

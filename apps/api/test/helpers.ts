@@ -20,12 +20,12 @@ export interface TestServer {
   close: () => Promise<void>;
 }
 
-export async function createTestServer(overrides: Partial<AppConfig> = {}): Promise<TestServer> {
+export async function createTestServer(
+  overrides: Partial<AppConfig> = {},
+  rawEnv: NodeJS.ProcessEnv = { NODE_ENV: 'test', ADMIN_EMAILS: '' }
+): Promise<TestServer> {
   const storageDir = mkdtempSync(join(tmpdir(), 'ourlet-test-'));
-  const config = loadConfig(
-    { storageDir, publicBaseUrl: 'http://localhost:4000', ...overrides },
-    { NODE_ENV: 'test', ADMIN_EMAILS: '' }
-  );
+  const config = loadConfig({ storageDir, publicBaseUrl: 'http://localhost:4000', ...overrides }, rawEnv);
   const handle = await createDatabase({ pgliteDataDir: 'memory://', inMemory: true });
   await runMigrations(handle);
   await seedDatabase(handle.db);

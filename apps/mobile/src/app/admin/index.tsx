@@ -57,6 +57,8 @@ interface ProviderSummary {
   isEnabled: boolean;
   isDefault: boolean;
   ready: boolean;
+  /** Fournisseur purement local (outil de test) : aucun appel réseau, aucun coût, aucune clé. */
+  localOnly: boolean;
   hasSecret: boolean;
   /** Empreinte non réversible de la clé chargée : aucun caractère de la clé n'est renvoyé. */
   secretFingerprint: string | null;
@@ -74,8 +76,20 @@ interface ProviderSummary {
 
 interface RoutingState {
   spendLocked: boolean;
+  spendCapCents: number;
   routing: { multiGarment: string | null; fallbacks: string[] };
-  providers: Array<{ provider: string; label: string; status: 'active' | 'retired'; ready: boolean; isDefault: boolean; multiGarment: boolean }>;
+  providers: Array<{ provider: string; label: string; status: 'active' | 'retired'; ready: boolean; isDefault: boolean; localOnly: boolean; multiGarment: boolean }>;
+}
+
+/** Plafond de dépense mensuel des essayages : global, toutes offres confondues, jamais désactivable. */
+interface SpendCap {
+  capCents: number;
+  currency: string;
+  verifiedCents: number;
+  uncertainCents: number;
+  inProgressCents: number;
+  totalCents: number;
+  remainingCents: number;
 }
 
 interface AdminJob {
@@ -160,6 +174,7 @@ export default function AdminScreen() {
   const [tab, setTab] = useState<Tab>('synthese');
   const [search, setSearch] = useState('');
   const [grant, setGrant] = useState<Record<string, string>>({});
+  const [capInput, setCapInput] = useState('');
 
   const isAdmin = user?.role === 'admin';
   const metrics = useApiQuery<Metrics>(['admin', 'metrics'], '/admin/metrics', { enabled: isAdmin });
@@ -176,6 +191,7 @@ export default function AdminScreen() {
   );
   const plans = useApiQuery<{ plans: Plan[] }>(['admin', 'plans'], '/admin/plans', { enabled: isAdmin && tab === 'offres' });
   const routing = useApiQuery<RoutingState>(['admin', 'tryon-routing'], '/admin/tryon/routing', { enabled: isAdmin && tab === 'fournisseurs' });
+  const spendCap = useApiQuery<SpendCap>(['admin', 'tryon-spend-cap'], '/admin/tryon/spend-cap', { enabled: isAdmin && tab === 'fournisseurs' });
   const jobs = useApiQuery<{ jobs: AdminJob[] }>(['admin', 'jobs'], '/admin/jobs?limit=30', { enabled: isAdmin && tab === 'activite' });
   const aiUsage = useApiQuery<{ usage: LogRow[] }>(['admin', 'ai-usage'], '/admin/ai-usage?limit=30', { enabled: isAdmin && tab === 'activite' });
   const payments = useApiQuery<{ payments: AdminPayment[] }>(['admin', 'payments'], '/admin/payments?limit=30', { enabled: isAdmin && tab === 'activite' });
@@ -212,6 +228,29 @@ export default function AdminScreen() {
 
   function saveRouting(multiGarment: string | null, fallbacks: string[]) {
     void run(() => apiRequest('/admin/tryon/routing', { method: 'PUT', body: { multiGarment, fallbacks } }), ['tryon-routing'], 'Routage mis à jour.');
+  }
+
+  async function saveSpendCap() {
+    const usd = Number(capInput.replace(',', '.'));
+    if (!Number.isFinite(usd) || usd <= 0) {
+      toast.show('Indiquez un montant en dollars supérieur à zéro.', 'error');
+      return;
+    }
+    const capCents = Math.round(usd * 100);
+    const current = ((spendCap.data?.capCents ?? 0) / 100).toFixed(2);
+    const confirmed = await confirmDialog(
+      'Modifier le plafond de dépense ?',
+      `Le plafond mensuel des essayages passera de ${current} USD à ${usd.toFixed(2)} USD. Il s’applique à tous les comptes et ne peut pas être désactivé.`,
+      'Enregistrer',
+      false
+    );
+    if (!confirmed) return;
+    void run(
+      () => apiRequest('/admin/tryon/spend-cap', { method: 'PUT', body: { capCents } }),
+      ['tryon-spend-cap', 'tryon-routing', 'metrics'],
+      'Plafond de dépense mis à jour.'
+    );
+    setCapInput('');
   }
 
   function toggleFallback(provider: string) {
@@ -422,6 +461,33 @@ export default function AdminScreen() {
             />
           </Card>
 
+          <SectionTitle>Plafond de dépense mensuel</SectionTitle>
+          <Card style={{ gap: SPACING.sm }}>
+            <Txt variant="label" color={spendCap.data && spendCap.data.remainingCents <= 0 ? colors.danger : colors.text}>
+              {spendCap.data
+                ? `Plafond : ${(spendCap.data.capCents / 100).toFixed(2)} ${spendCap.data.currency} · engagé : ${(spendCap.data.totalCents / 100).toFixed(3)} · restant : ${(spendCap.data.remainingCents / 100).toFixed(3)}`
+                : 'Plafond non chargé.'}
+            </Txt>
+            <Txt variant="caption" color={colors.textMuted}>
+              {spendCap.data
+                ? `Vérifié : ${(spendCap.data.verifiedCents / 100).toFixed(3)} · non vérifié : ${(spendCap.data.uncertainCents / 100).toFixed(3)} · en cours : ${(spendCap.data.inProgressCents / 100).toFixed(3)} ${spendCap.data.currency}.`
+                : ''}
+            </Txt>
+            <Txt variant="caption" color={colors.textMuted}>
+              Le plafond est global, toutes offres confondues, et ne peut pas être désactivé. Tout lancement qui le dépasserait est refusé sans appel au fournisseur ; le plafond est revérifié avant chaque appel.
+            </Txt>
+            <Row gap={SPACING.sm}>
+              <Input
+                placeholder="Nouveau plafond (USD)"
+                value={capInput}
+                onChangeText={setCapInput}
+                keyboardType="decimal-pad"
+                style={{ flex: 1 }}
+              />
+              <Button label="Enregistrer" compact onPress={() => void saveSpendCap()} />
+            </Row>
+          </Card>
+
           <SectionTitle>Fournisseurs IA</SectionTitle>
           {providers.isLoading ? (
             <Loading />
@@ -450,13 +516,17 @@ export default function AdminScreen() {
                   <Txt variant="caption" color={p.ready ? colors.success : retired ? colors.danger : colors.warning}>
                     {retired
                       ? 'Fournisseur retiré : ne peut plus être activé'
-                      : p.ready
-                        ? 'Opérationnel'
-                        : !p.hasSecret
-                          ? 'Aucune clé enregistrée : non opérationnel'
-                          : p.isEnabled
-                            ? 'Activé mais inopérationnel : modèle ou configuration à corriger'
-                            : 'Clé enregistrée mais fournisseur désactivé'}
+                      : p.localOnly
+                        ? p.ready
+                          ? 'Outil de test local : opérationnel, sans appel externe ni coût'
+                          : 'Outil de test local : indisponible (autorisation du serveur requise, jamais en production)'
+                        : p.ready
+                          ? 'Opérationnel'
+                          : !p.hasSecret
+                            ? 'Aucune clé enregistrée : non opérationnel'
+                            : p.isEnabled
+                              ? 'Activé mais inopérationnel : modèle ou configuration à corriger'
+                              : 'Clé enregistrée mais fournisseur désactivé'}
                     {p.isDefault ? ' · par défaut' : ''}
                   </Txt>
                   {p.retiredReason ? <Txt variant="caption" color={colors.danger}>{p.retiredReason}</Txt> : null}
@@ -485,7 +555,7 @@ export default function AdminScreen() {
             <Row gap={SPACING.sm} style={{ flexWrap: 'wrap' }}>
               <Chip label="Aucun" selected={!routing.data?.routing.multiGarment} onPress={() => saveRouting(null, routing.data?.routing.fallbacks ?? [])} />
               {routing.data?.providers
-                .filter((p) => p.status === 'active' && p.multiGarment)
+                .filter((p) => p.status === 'active' && p.multiGarment && !p.localOnly)
                 .map((p) => (
                   <Chip
                     key={p.provider}
@@ -500,7 +570,7 @@ export default function AdminScreen() {
             </Txt>
             <Row gap={SPACING.sm} style={{ flexWrap: 'wrap' }}>
               {routing.data?.providers
-                .filter((p) => p.status === 'active')
+                .filter((p) => p.status === 'active' && !p.localOnly)
                 .map((p) => {
                   const order = routing.data?.routing.fallbacks.indexOf(p.provider) ?? -1;
                   return <Chip key={p.provider} label={order >= 0 ? `${order + 1}. ${p.label}` : p.label} selected={order >= 0} onPress={() => toggleFallback(p.provider)} />;

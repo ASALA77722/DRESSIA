@@ -21,7 +21,7 @@ import { pagination, parse } from '../../lib/validation';
 import { authOf, type createAuthGuards } from '../../plugins/auth';
 import { tryOnEntry } from '../tryon/providers/catalog';
 import { roundCostCents } from '../tryon/providers/pricing';
-import { DEFAULT_ROUTING, parseRouting, ROUTING_SETTING_KEY, SPEND_LOCK_KEY } from '../tryon/routing';
+import { DEFAULT_ROUTING, parseRouting, ROUTING_SETTING_KEY, SPEND_CAP_KEY, SPEND_LOCK_KEY } from '../tryon/routing';
 import { TryOnService } from '../tryon/service';
 
 const providerUpdateSchema = z.object({
@@ -286,11 +286,13 @@ export function registerAdminRoutes(app: FastifyInstance, ctx: AppContext, guard
     return { provider: summary };
   });
 
-  /** État du routage des essayages : verrou de dépense, fournisseur multi-vêtements, ordre de repli. */
+  /** État du routage des essayages : verrou de dépense, plafond de dépense, fournisseur multi-vêtements, ordre de repli. */
   app.get('/admin/tryon/routing', { preHandler: requireAdmin }, async () => {
     const providers = await ctx.providers.list('tryon');
+    const service = new TryOnService(ctx);
     return {
-      spendLocked: await new TryOnService(ctx).spendLocked(),
+      spendLocked: await service.spendLocked(),
+      spendCapCents: await service.spendCapCents(),
       routing: parseRouting(await ctx.settings.getValue(ROUTING_SETTING_KEY, DEFAULT_ROUTING)),
       providers: providers.map((p) => {
         const impl = ctx.providers.tryOn(p.provider);
@@ -301,6 +303,7 @@ export function registerAdminRoutes(app: FastifyInstance, ctx: AppContext, guard
           status: p.status,
           ready: p.ready,
           isDefault: p.isDefault,
+          localOnly: p.localOnly,
           multiGarment: capabilities?.multiGarment ?? false,
           supportedSlots: capabilities?.supportedSlots ?? [],
           supportsSeed: p.supportsSeed,
@@ -342,6 +345,8 @@ export function registerAdminRoutes(app: FastifyInstance, ctx: AppContext, guard
     const check = (id: string): string | null => {
       const entry = tryOnEntry(id);
       if (!entry || entry.status !== 'active') return `Le fournisseur « ${id} » est inconnu ou retiré.`;
+      // Un fournisseur local (outil de test) ne peut jamais être un fournisseur multi-vêtements ni un repli.
+      if (entry.localOnly) return `Le fournisseur « ${id} » est réservé aux tests et ne peut pas être utilisé dans le routage.`;
       return null;
     };
     const problems = [body.multiGarment, ...body.fallbacks].filter((v): v is string => v !== null).map(check).filter((v): v is string => v !== null);
@@ -371,6 +376,30 @@ export function registerAdminRoutes(app: FastifyInstance, ctx: AppContext, guard
     return { spendLocked: locked };
   });
 
+  /**
+   * Plafond de dépense mensuel de tous les essayages (toutes offres confondues), en centimes USD.
+   * Le détail distingue les coûts vérifiés, les coûts possibles non vérifiés et les estimations en cours.
+   */
+  app.get('/admin/tryon/spend-cap', { preHandler: requireAdmin }, async () => {
+    const service = new TryOnService(ctx);
+    const [capCents, spend] = await Promise.all([service.spendCapCents(), service.monthlySpend()]);
+    return {
+      capCents,
+      currency: 'USD',
+      ...spend,
+      remainingCents: roundCostCents(Math.max(0, capCents - spend.totalCents)),
+    };
+  });
+
+  /** Le plafond ne peut pas être désactivé : il doit rester un montant strictement positif. */
+  app.put('/admin/tryon/spend-cap', { preHandler: requireAdmin }, async (req) => {
+    const { userId: actorId } = authOf(req);
+    const { capCents } = parse(z.object({ capCents: z.number().positive().max(100_000_000) }), req.body);
+    await ctx.settings.set(SPEND_CAP_KEY, capCents);
+    await ctx.audit({ actorUserId: actorId, action: 'admin.tryon.spend_cap', targetType: 'setting', targetId: SPEND_CAP_KEY, metadata: { capCents }, ip: req.ip });
+    return { capCents };
+  });
+
   app.get('/admin/settings', { preHandler: requireAdmin }, async () => ({
     settings: await ctx.settings.all(),
     flags: await ctx.settings.allFlags(),
@@ -379,6 +408,17 @@ export function registerAdminRoutes(app: FastifyInstance, ctx: AppContext, guard
   app.put('/admin/settings/:key', { preHandler: requireAdmin }, async (req) => {
     const { userId: actorId } = authOf(req);
     const { key } = parse(z.object({ key: z.string().min(1).max(80) }), req.params);
+    // Le verrou et le plafond de dépense ne se modifient que par leurs routes dédiées, qui les valident
+    // (montant strictement positif, booléen) et les journalisent : l'écriture générique ne peut pas les
+    // contourner, les affaiblir par une valeur invalide ni lever le plafond au-delà de sa limite.
+    if (key === SPEND_CAP_KEY || key === SPEND_LOCK_KEY) {
+      throw badRequest(
+        'PROTECTED_SETTING',
+        key === SPEND_CAP_KEY
+          ? 'Le plafond de dépense se modifie par PUT /admin/tryon/spend-cap (montant strictement positif).'
+          : 'Le verrou de dépense se modifie par PUT /admin/tryon/spend-lock.'
+      );
+    }
     const { value } = parse(z.object({ value: z.unknown() }), req.body);
     await ctx.settings.set(key, value);
     await ctx.audit({ actorUserId: actorId, action: 'admin.setting.update', targetType: 'setting', targetId: key, metadata: { value }, ip: req.ip });
@@ -471,6 +511,7 @@ export function registerAdminRoutes(app: FastifyInstance, ctx: AppContext, guard
         errorCode: tryonJobs.errorCode,
         createdAt: tryonJobs.createdAt,
         finishedAt: tryonJobs.finishedAt,
+        deletedAt: tryonJobs.deletedAt,
       })
       .from(tryonJobs)
       .orderBy(desc(tryonJobs.createdAt))

@@ -177,7 +177,7 @@ describe('paiements, crédits et administration', () => {
     expect(body.users.total).toBeGreaterThanOrEqual(1);
     expect(body.revenue.succeededEurCents).toBe(299);
     expect(body.credits.outstanding).toBe(10);
-    expect(body.providers.length).toBe(8);
+    expect(body.providers.length).toBe(9);
     expect(body.tryon.spendLocked).toBe(true);
 
     const userList = await server.app.inject({ method: 'GET', url: '/api/v1/admin/users?q=paiement', headers: auth() });

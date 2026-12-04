@@ -29,6 +29,13 @@
       "when": 1796405716127,
       "tag": "0003_shopping_sources_kind_name_unique",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796408288479,
+      "tag": "0004_tryon_deleted_at_person_set_null",
+      "breakpoints": true
     }
   ]
 }
