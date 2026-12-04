@@ -216,6 +216,8 @@ export async function seedDatabase(db: Db): Promise<void> {
     .onConflictDoNothing();
 
   // Sources shopping : aucune source active par défaut (aucun produit inventé).
+  // La cible de conflit (kind, name) s'appuie sur la contrainte d'unicité du schéma : sans elle, l'identifiant
+  // aléatoire de la source ne peut jamais entrer en conflit et chaque démarrage ajoutait un doublon.
   await db
     .insert(shoppingSources)
     .values([
@@ -227,5 +229,5 @@ export async function seedDatabase(db: Db): Promise<void> {
         status: 'never_synced',
       },
     ])
-    .onConflictDoNothing();
+    .onConflictDoNothing({ target: [shoppingSources.kind, shoppingSources.name] });
 }

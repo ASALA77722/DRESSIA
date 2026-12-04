@@ -1,0 +1,1 @@
+ALTER TABLE "shopping_sources" ADD CONSTRAINT "shopping_sources_kind_name_unique" UNIQUE("kind","name");

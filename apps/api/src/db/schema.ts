@@ -9,6 +9,7 @@ import {
   primaryKey,
   text,
   timestamp,
+  unique,
   uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
@@ -510,20 +511,25 @@ export const stylistMessages = pgTable(
 );
 
 // ------------------------------------------------------------------ shopping
-export const shoppingSources = pgTable('shopping_sources', {
-  id: uuid('id').defaultRandom().primaryKey(),
-  name: text('name').notNull(),
-  kind: text('kind').$type<'ebay' | 'feed'>().notNull(),
-  isEnabled: boolean('is_enabled').notNull().default(false),
-  config: jsonb('config').$type<Record<string, unknown>>().notNull().default({}),
-  secretEnc: text('secret_enc'),
-  status: text('status').$type<'connected' | 'error' | 'never_synced'>().notNull().default('never_synced'),
-  lastSyncedAt: timestamp('last_synced_at', { withTimezone: true }),
-  lastError: text('last_error'),
-  productCount: integer('product_count').notNull().default(0),
-  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
-  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
-});
+export const shoppingSources = pgTable(
+  'shopping_sources',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    name: text('name').notNull(),
+    kind: text('kind').$type<'ebay' | 'feed'>().notNull(),
+    isEnabled: boolean('is_enabled').notNull().default(false),
+    config: jsonb('config').$type<Record<string, unknown>>().notNull().default({}),
+    secretEnc: text('secret_enc'),
+    status: text('status').$type<'connected' | 'error' | 'never_synced'>().notNull().default('never_synced'),
+    lastSyncedAt: timestamp('last_synced_at', { withTimezone: true }),
+    lastError: text('last_error'),
+    productCount: integer('product_count').notNull().default(0),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  // Une source par couple (kind, name) : le seed s'appuie sur cette contrainte pour rester idempotent.
+  (t) => [unique('shopping_sources_kind_name_unique').on(t.kind, t.name)]
+);
 
 export const products = pgTable(
   'products',
