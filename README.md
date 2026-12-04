@@ -51,7 +51,7 @@ l'API vient de `EXPO_PUBLIC_API_URL` ou de `extra.apiUrl` dans `apps/mobile/app.
 ## Vérifications
 
 ```bash
-npm test          # 91 tests API (Vitest, base en mémoire) + 14 tests mobiles (Jest)
+npm test          # 93 tests API (Vitest, base en mémoire) + 14 tests mobiles (Jest)
 npm run typecheck # TypeScript, API et mobile
 ```
 

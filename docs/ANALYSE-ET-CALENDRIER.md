@@ -82,7 +82,7 @@ classes faibles (blazers, sweat-shirts, polos) doivent être améliorées avant 
 
 ### 2.4 Vérifications effectuées
 
-- 91 tests API (base en mémoire, images réelles, envois multipart, courriels simulés) et 14 tests
+- 93 tests API (base en mémoire, images réelles, envois multipart, courriels simulés) et 14 tests
   mobiles ; la vérification des types passe sur les deux applications.
 - Outils de qualité des essayages (`tools/quality`) vérifiés de bout en bout sur un faux fournisseur,
   sans appel réseau ni dépense : campagne complète, graine 42, coûts, notation.
