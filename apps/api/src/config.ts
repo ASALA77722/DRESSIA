@@ -40,8 +40,10 @@ const envSchema = z.object({
   REVENUECAT_API_KEY: z.string().optional(),
   SMTP_URL: z.string().optional(),
   // Outil de test : autorise le faux fournisseur d'essayage local (aucun appel réseau, aucun coût).
-  // Sans effet en production.
+  // Sans effet en production, sauf opt-in explicite via SIMULATED_TRYON=1.
   TRYON_FAKE_PROVIDER: z.enum(['0', '1']).default('0'),
+  // Opt-in explicite : autorise le faux fournisseur même en production (double garde, aucun appel réseau).
+  SIMULATED_TRYON: z.enum(['0', '1']).default('0'),
 });
 
 export type Env = z.infer<typeof envSchema>;
@@ -163,7 +165,8 @@ export function loadConfig(overrides: Partial<AppConfig> = {}, rawEnv: NodeJS.Pr
     brandName: env.BRAND_NAME,
     termsVersion: '1.0',
     privacyVersion: '1.0',
-    allowFakeTryOn: !isProduction && env.TRYON_FAKE_PROVIDER === '1',
+    // Double garde : le faux fournisseur exige TRYON_FAKE_PROVIDER=1 ET, en production, SIMULATED_TRYON=1.
+    allowFakeTryOn: env.TRYON_FAKE_PROVIDER === '1' && (!isProduction || env.SIMULATED_TRYON === '1'),
     secrets: {
       fashnApiKey: env.FASHN_API_KEY,
       falKey: env.FAL_KEY,

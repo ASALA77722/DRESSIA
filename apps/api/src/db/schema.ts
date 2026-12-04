@@ -86,6 +86,21 @@ export const users = pgTable(
   (t) => [uniqueIndex('users_email_lower_idx').on(sql`lower(${t.email})`)]
 );
 
+// Codes d'invitation à usage unique pour protéger les inscriptions (lien public).
+export const invitationCodes = pgTable(
+  'invitation_codes',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    code: text('code').notNull().unique(),
+    email: text('email'), // si renseigné, le code n'est valable que pour cette adresse
+    usedBy: uuid('used_by').references(() => users.id, { onDelete: 'set null' }),
+    usedAt: timestamp('used_at', { withTimezone: true }),
+    expiresAt: timestamp('expires_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [index('invitation_codes_code_idx').on(t.code)]
+);
+
 export const sessions = pgTable(
   'sessions',
   {

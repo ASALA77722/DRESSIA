@@ -1,8 +1,9 @@
+import { randomUUID } from 'node:crypto';
 import { and, eq, gt, isNull, sql } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import type { AppContext } from '../../context';
-import { consents, passwordResetTokens, sessions, userPreferences, users } from '../../db/schema';
+import { consents, invitationCodes, passwordResetTokens, sessions, userPreferences, users } from '../../db/schema';
 import { hashPassword, randomToken, sha256Hex, verifyPassword } from '../../lib/crypto';
 import { badRequest, conflict, notFound, unauthorized } from '../../lib/errors';
 import { signAccessToken } from '../../lib/jwt';
@@ -19,6 +20,8 @@ const registerSchema = z.object({
   password: z.string().min(1).max(128),
   displayName: z.string().trim().max(80).optional(),
   acceptTerms: z.literal(true, { error: 'Vous devez accepter les conditions et la politique de confidentialité.' }),
+  /** Code d'invitation à usage unique (obligatoire pour s'inscrire sur le lien public). */
+  invitationCode: z.string().trim().min(1, 'Un code d’invitation est requis.'),
 });
 
 const loginSchema = z.object({
@@ -103,14 +106,51 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: AppContext, guards
       const passwordError = validatePassword(body.password, email);
       if (passwordError) throw badRequest('WEAK_PASSWORD', passwordError);
 
+      // Valider le code d'invitation à usage unique (lecture préalable pour les messages d'erreur clairs).
+      const [invitation] = await ctx.db
+        .select()
+        .from(invitationCodes)
+        .where(eq(invitationCodes.code, body.invitationCode))
+        .limit(1);
+      if (!invitation) throw badRequest('INVALID_INVITATION_CODE', 'Code d’invitation invalide.');
+      if (invitation.expiresAt && invitation.expiresAt.getTime() < Date.now()) {
+        throw badRequest('INVITATION_CODE_EXPIRED', 'Ce code d’invitation a expiré.');
+      }
+      if (invitation.email && invitation.email !== email) {
+        throw badRequest('INVITATION_CODE_EMAIL', 'Ce code d’invitation n’est pas valable pour cette adresse e-mail.');
+      }
+
       if (await findUserByEmail(ctx, email)) {
         throw conflict('EMAIL_ALREADY_USED', 'Un compte existe déjà avec cette adresse e-mail.');
       }
       const passwordHash = await hashPassword(body.password, ctx.config.scryptCost);
       const isAdmin = ctx.config.adminEmails.includes(email);
+
+      // Identifiant de l'utilisateur généré à l'avance pour rendre l'opération atomique.
+      const userId = randomUUID();
+      const now = new Date();
+
+      // Le marquage du code comme utilisé et la création du compte sont atomiques :
+      // l'UPDATE ne réussit que si le code n'est pas encore utilisé (usedBy IS NULL).
+      // Deux inscriptions simultanées avec le même code ne peuvent pas toutes les deux réussir.
+      const [used] = await ctx.db
+        .update(invitationCodes)
+        .set({ usedBy: userId, usedAt: now })
+        .where(
+          and(
+            eq(invitationCodes.id, invitation.id),
+            isNull(invitationCodes.usedBy)
+          )
+        )
+        .returning({ id: invitationCodes.id });
+      if (!used) {
+        throw badRequest('INVITATION_CODE_USED', 'Ce code d’invitation a déjà été utilisé.');
+      }
+
       const [user] = await ctx.db
         .insert(users)
         .values({
+          id: userId,
           email,
           passwordHash,
           displayName: body.displayName?.trim() || email.split('@')[0]!,

@@ -1,5 +1,5 @@
 import type { Db } from './client';
-import { appSettings, featureFlags, plans, providerConfigs, shoppingSources } from './schema';
+import { appSettings, featureFlags, invitationCodes, plans, providerConfigs, shoppingSources } from './schema';
 
 /**
  * Données de référence insérées au démarrage (idempotent).
@@ -245,4 +245,8 @@ export async function seedDatabase(db: Db): Promise<void> {
       },
     ])
     .onConflictDoNothing({ target: [shoppingSources.kind, shoppingSources.name] });
+
+  // Aucun code d'invitation par défaut n'est inséré. L'administrateur crée les codes
+  // depuis l'administration (ou directement en base) avant d'ouvrir le lien public.
+  // Aucun code n'est exposé ici : rien n'apparaît dans le frontend ni dans les journaux.
 }

@@ -172,11 +172,11 @@ describe('catalogue des fournisseurs', () => {
     expect(fake.estimateCost({}, 2)!.usd).toBe(0);
     expect(fake.actualCost({}, undefined)).toEqual({ cost: { usd: 0, basis: expect.stringContaining('local') }, certain: true });
     expect(fake.create().capabilities.supportedSlots).toEqual(['top', 'bottom', 'dress', 'outerwear']);
-    // Sans TRYON_FAKE_PROVIDER=1, ou en production, il n'est jamais disponible.
+    // Le faux fournisseur n'est disponible que si le serveur l'autorise (TRYON_FAKE_PROVIDER=1).
+    // En production, l'opt-in supplémentaire SIMULATED_TRYON=1 est géré dans config.ts (allowFakeTryOn).
     const available = fake.available!;
-    expect(available({ allowFakeTryOn: false, isProduction: false } as never)).toBe(false);
-    expect(available({ allowFakeTryOn: true, isProduction: true } as never)).toBe(false);
-    expect(available({ allowFakeTryOn: true, isProduction: false } as never)).toBe(true);
+    expect(available({ allowFakeTryOn: false } as never)).toBe(false);
+    expect(available({ allowFakeTryOn: true } as never)).toBe(true);
   });
 
   it('retire l’ancien modèle Google Virtual Try-On', () => {

@@ -81,7 +81,7 @@ export function createContext(deps: {
           ip: entry.ip ?? null,
         });
       } catch (err) {
-        console.error('[audit] écriture impossible', err);
+        console.error('[audit] écriture impossible');
       }
     },
     logError: async (entry) => {
@@ -95,7 +95,7 @@ export function createContext(deps: {
           context: entry.context === undefined || entry.context === null ? null : sanitizeObject(entry.context),
         });
       } catch (err) {
-        console.error('[error-log] écriture impossible', err);
+        console.error('[error-log] écriture impossible');
       }
     },
     logAiUsage: async (entry) => {
@@ -117,7 +117,7 @@ export function createContext(deps: {
           errorCode: entry.errorCode ?? null,
         });
       } catch (err) {
-        console.error('[ai-usage] écriture impossible', err);
+        console.error('[ai-usage] écriture impossible');
       }
     },
   };

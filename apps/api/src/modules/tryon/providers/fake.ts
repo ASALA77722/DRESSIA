@@ -8,10 +8,11 @@ export const FAKE_MODEL = 'fake-local';
 
 /**
  * Le faux fournisseur n'est disponible que si le serveur l'autorise explicitement
- * (`TRYON_FAKE_PROVIDER=1`, jamais en production). Il ne fait aucun appel réseau et ne coûte rien.
+ * (`TRYON_FAKE_PROVIDER=1`, et en production en plus `SIMULATED_TRYON=1`).
+ * Il ne fait aucun appel réseau et ne coûte rien.
  */
-export function fakeProviderAvailable(config: { allowFakeTryOn?: boolean; isProduction?: boolean }): boolean {
-  return config.allowFakeTryOn === true && config.isProduction !== true;
+export function fakeProviderAvailable(config: { allowFakeTryOn?: boolean }): boolean {
+  return config.allowFakeTryOn === true;
 }
 
 /** Bandeau apposé sur chaque image produite : un résultat simulé ne doit jamais être confondu avec un vrai. */

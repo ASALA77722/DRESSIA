@@ -21,7 +21,7 @@ export class ConsoleMailer implements Mailer {
 
   async send(msg: MailMessage): Promise<void> {
     this.outbox.push(msg);
-    console.info(`[mail:console] destinataire=${msg.to} sujet=${JSON.stringify(msg.subject)}`);
+    console.info('[mail:console] message journalisé (destinataire et sujet non consignés).');
   }
 }
 

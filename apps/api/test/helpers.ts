@@ -1,6 +1,7 @@
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { randomUUID } from 'node:crypto';
 import sharp from 'sharp';
 import type { FastifyInstance } from 'fastify';
 import { buildApp } from '../src/app';
@@ -10,6 +11,8 @@ import { createDatabase, runMigrations, type DatabaseHandle } from '../src/db/cl
 import { seedDatabase } from '../src/db/seed';
 import { ConsoleMailer } from '../src/lib/mailer';
 import { LocalStorage } from '../src/modules/files/storage';
+import { eq } from 'drizzle-orm';
+import { invitationCodes } from '../src/db/schema';
 
 export interface TestServer {
   app: FastifyInstance;
@@ -73,10 +76,13 @@ export function multipart(fields: Record<string, string>, file: { fieldname: str
 }
 
 export async function registerUser(server: TestServer, email: string, password = 'MotDePasse!Solide1'): Promise<{ token: string; userId: string }> {
+  // Créer un code d'invitation à usage unique pour ce test.
+  const code = `TEST-${randomUUID().slice(0, 8)}`;
+  await server.ctx.db.insert(invitationCodes).values({ code });
   const res = await server.app.inject({
     method: 'POST',
     url: '/api/v1/auth/register',
-    payload: { email, password, displayName: 'Test', acceptTerms: true },
+    payload: { email, password, displayName: 'Test', acceptTerms: true, invitationCode: code },
   });
   if (res.statusCode !== 201) throw new Error(`Inscription impossible : ${res.statusCode} ${res.body}`);
   const body = res.json() as { token: string; user: { id: string } };

@@ -4,6 +4,7 @@ import sharp from 'sharp';
 import { files, tryonJobs, users } from '../src/db/schema';
 import { ProviderError } from '../src/lib/errors';
 import { LocalFakeProvider } from '../src/modules/tryon/providers/fake';
+import { tryOnEntry } from '../src/modules/tryon/providers/catalog';
 import { waitForStatusSlot } from '../src/modules/tryon/providers/fashn';
 import { SPEND_CAP_KEY } from '../src/modules/tryon/routing';
 import { TryOnService } from '../src/modules/tryon/service';
@@ -812,5 +813,28 @@ describe('faux fournisseur local (outil de test)', () => {
     const result = await provider.generate(req, { secret: '', config: {}, allowLocal: true });
     expect(result.model).toBe('fake-local');
     expect(result.mimeType).toBe('image/jpeg');
+  });
+
+  it('le faux fournisseur ne déclenche jamais un appel réseau ni un coût', async () => {
+    const provider = new LocalFakeProvider();
+    let fetchCalled = false;
+    // Un fetch qui lève si jamais appelé : le faux fournisseur ne doit pas l'utiliser.
+    const fakeFetch: any = async () => {
+      fetchCalled = true;
+      throw new Error('fetch ne doit jamais être appelé par le faux fournisseur');
+    };
+
+    const req = { personImage: ctx.resultImage, personMimeType: 'image/jpeg', garments: [{ image: ctx.resultImage, mimeType: 'image/jpeg', slot: 'top' as const, name: 'T-shirt' }] };
+    const result = await provider.generate(req, { secret: '', config: {}, fetchImpl: fakeFetch, allowLocal: true });
+
+    expect(fetchCalled).toBe(false);
+    expect(result.model).toBe('fake-local');
+    expect(result.mimeType).toBe('image/jpeg');
+
+    // Le catalogue confirme : coût nul, local uniquement.
+    const entry = tryOnEntry('fake')!;
+    expect(entry.localOnly).toBe(true);
+    expect(entry.estimateCost({}, 2)!.usd).toBe(0);
+    expect(entry.actualCost({}, undefined)).toEqual({ cost: { usd: 0, basis: expect.stringContaining('local') }, certain: true });
   });
 });

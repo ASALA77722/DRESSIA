@@ -183,9 +183,9 @@ export function registerTryOnRoutes(app: FastifyInstance, ctx: AppContext, guard
     const body = parse(tryOnSchema, req.body);
     assertConfirmed(body.confirm);
     const job = await service.createJob(userId, body, { isAdmin: role === 'admin' });
-    // La génération se poursuit en arrière-plan ; le client interroge GET /tryon/:id.
-    void service.runJob(job.id).catch((err) => {
-      console.error('[tryon] exécution impossible', err);
+    // La génération s'exécute avant la réponse (serverless-safe) ; le client interroge GET /tryon/:id.
+    await service.runJob(job.id).catch(() => {
+      // L'erreur est déjà consignée par le service (runJob) avec les secrets expurgés.
     });
     return reply.code(202).send({ job: service.jobDto(job, userId) });
   });
@@ -204,8 +204,8 @@ export function registerTryOnRoutes(app: FastifyInstance, ctx: AppContext, guard
       personFileId: previous.personFileId,
       garmentIds: previous.garments.map((g) => g.garmentId),
     });
-    void service.runJob(job.id).catch((err) => {
-      console.error('[tryon] exécution impossible', err);
+    await service.runJob(job.id).catch(() => {
+      // L'erreur est déjà consignée par le service (runJob) avec les secrets expurgés.
     });
     return reply.code(202).send({ job: service.jobDto(job, userId) });
   });

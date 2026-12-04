@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { eq } from 'drizzle-orm';
-import { files, users } from '../src/db/schema';
+import { randomUUID } from 'node:crypto';
+import { files, invitationCodes, users } from '../src/db/schema';
 import { createTestServer, registerUser, uploadFile, solidImage, type TestServer } from './helpers';
 
 describe('comptes, sessions et RGPD', () => {
@@ -52,18 +53,26 @@ describe('comptes, sessions et RGPD', () => {
   });
 
   it('refuse les mots de passe faibles et les doublons', async () => {
+    // Insérer un code d'invitation valide pour ce test.
+    const code = `TEST-${randomUUID().slice(0, 8)}`;
+    await server.ctx.db.insert(invitationCodes).values({ code });
+
     const weak = await server.app.inject({
       method: 'POST',
       url: '/api/v1/auth/register',
-      payload: { email: 'faible@exemple.fr', password: '1234', acceptTerms: true },
+      payload: { email: 'faible@exemple.fr', password: '1234', acceptTerms: true, invitationCode: code },
     });
     expect(weak.statusCode).toBe(400);
     expect(weak.json().error.code).toBe('WEAK_PASSWORD');
 
+    // Réinsérer un code car le précédent a été consommé (même si l'inscription a échoué, le code n'est pas marqué utilisé car la création lève avant).
+    const code2 = `TEST-${randomUUID().slice(0, 8)}`;
+    await server.ctx.db.insert(invitationCodes).values({ code: code2 });
+
     const dup = await server.app.inject({
       method: 'POST',
       url: '/api/v1/auth/register',
-      payload: { email: 'alice@exemple.fr', password: 'MotDePasse!Solide1', acceptTerms: true },
+      payload: { email: 'alice@exemple.fr', password: 'MotDePasse!Solide1', acceptTerms: true, invitationCode: code2 },
     });
     expect(dup.statusCode).toBe(409);
 
