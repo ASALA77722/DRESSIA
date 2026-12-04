@@ -3,6 +3,7 @@ import type { AppConfig } from './config';
 import type { Db } from './db/client';
 import { auditLogs, errorLogs, aiUsageLogs } from './db/schema';
 import type { Mailer } from './lib/mailer';
+import { redactText, sanitizeObject } from './lib/redact';
 import { CreditLedger } from './modules/credits/ledger';
 import type { StorageProvider } from './modules/files/storage';
 import { ProviderRegistry } from './modules/providers/registry';
@@ -46,6 +47,8 @@ export interface AppContext {
     status: 'succeeded' | 'failed';
     durationMs?: number;
     costCents?: number;
+    costCertain?: boolean;
+    costBasis?: string | null;
     currency?: string;
     tokensIn?: number;
     tokensOut?: number;
@@ -74,7 +77,7 @@ export function createContext(deps: {
           action: entry.action,
           targetType: entry.targetType ?? null,
           targetId: entry.targetId ?? null,
-          metadata: entry.metadata ?? null,
+          metadata: entry.metadata === undefined || entry.metadata === null ? null : sanitizeObject(entry.metadata),
           ip: entry.ip ?? null,
         });
       } catch (err) {
@@ -86,10 +89,10 @@ export function createContext(deps: {
         await db.insert(errorLogs).values({
           level: entry.level,
           code: entry.code ?? null,
-          message: entry.message.slice(0, 2000),
+          message: redactText(entry.message).slice(0, 2000),
           route: entry.route ?? null,
           userId: entry.userId ?? null,
-          context: entry.context ?? null,
+          context: entry.context === undefined || entry.context === null ? null : sanitizeObject(entry.context),
         });
       } catch (err) {
         console.error('[error-log] écriture impossible', err);
@@ -106,6 +109,8 @@ export function createContext(deps: {
           status: entry.status,
           durationMs: entry.durationMs ?? null,
           costCents: entry.costCents ?? 0,
+          costCertain: entry.costCertain ?? true,
+          costBasis: entry.costBasis ?? null,
           currency: entry.currency ?? 'USD',
           tokensIn: entry.tokensIn ?? null,
           tokensOut: entry.tokensOut ?? null,

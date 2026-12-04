@@ -76,8 +76,11 @@ export function decryptSecret(payload: string, key: Buffer): string {
   return Buffer.concat([decipher.update(Buffer.from(dataB64, 'base64')), decipher.final()]).toString('utf8');
 }
 
-/** Masque un secret pour l'affichage (jamais renvoyé en clair par l'API). */
-export function maskSecret(secret: string): string {
-  if (secret.length <= 8) return '••••••••';
-  return `${secret.slice(0, 4)}••••••••${secret.slice(-4)}`;
+/**
+ * Empreinte non réversible d'un secret (8 caractères hexadécimaux de son SHA-256).
+ * Elle permet de vérifier quelle clé est chargée sans jamais exposer un seul de ses caractères,
+ * contrairement à un masque « premiers + derniers caractères » qui facilite la recherche par force brute.
+ */
+export function secretFingerprint(secret: string): string {
+  return `sha256:${createHash('sha256').update(secret, 'utf8').digest('hex').slice(0, 8)}`;
 }

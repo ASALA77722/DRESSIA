@@ -26,6 +26,9 @@ apps/api/models/*.pt
 tools/e2e/node_modules/
 tools/e2e/out/
 
+# Campagnes de qualité (images générées, notations)
+tools/quality/out/
+
 # Journaux et fichiers temporaires
 *.log
 npm-debug.log*

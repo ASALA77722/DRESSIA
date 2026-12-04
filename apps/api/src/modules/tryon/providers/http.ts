@@ -47,8 +47,15 @@ function extractMessage(body: unknown): string | null {
   return null;
 }
 
-/** Lit la réponse JSON ; lève une ProviderError typée si le statut n'est pas 2xx. */
-export async function jsonOrThrow(provider: string, res: Response): Promise<unknown> {
+/**
+ * Lit la réponse JSON ; lève une ProviderError typée si le statut n'est pas 2xx.
+ * `classify` permet à un fournisseur de préciser le code d'erreur (ex. 429 « OutOfCredits » = facturation, pas quota).
+ */
+export async function jsonOrThrow(
+  provider: string,
+  res: Response,
+  opts: { classify?: (status: number, body: unknown) => { code: string; retryable: boolean } | null } = {}
+): Promise<unknown> {
   const text = await res.text();
   let body: unknown = null;
   try {
@@ -58,17 +65,35 @@ export async function jsonOrThrow(provider: string, res: Response): Promise<unkn
   }
   if (!res.ok) {
     const message = extractMessage(body) ?? `Le fournisseur ${provider} a renvoyé une erreur (${res.status}).`;
+    const custom = opts.classify?.(res.status, body);
     const code =
-      res.status === 401 || res.status === 403
+      custom?.code ??
+      (res.status === 401 || res.status === 403
         ? 'PROVIDER_AUTH'
         : res.status === 402
           ? 'PROVIDER_BILLING'
           : res.status === 429
             ? 'PROVIDER_RATE_LIMIT'
-            : 'PROVIDER_ERROR';
-    throw new ProviderError(code, message, { retryable: res.status === 429 || res.status >= 500, providerStatus: res.status });
+            : 'PROVIDER_ERROR');
+    const retryable = custom?.retryable ?? (res.status === 429 || res.status >= 500);
+    throw new ProviderError(code, message, { retryable, providerStatus: res.status });
   }
   return body;
+}
+
+/**
+ * Requalifie une erreur réseau ou de délai en erreur « à coût incertain » : la requête a pu aboutir
+ * et être facturée par le fournisseur, sans que l'on puisse le vérifier.
+ */
+export function uncertainCost(err: unknown, usd: number): unknown {
+  if (err instanceof ProviderError) {
+    return new ProviderError(err.code, err.message, {
+      retryable: err.retryable || err.code === 'TIMEOUT' || err.code === 'NETWORK_ERROR',
+      providerStatus: err.providerStatus,
+      cost: { usd, certain: false },
+    });
+  }
+  return err;
 }
 
 export async function downloadImage(url: string, ctx: ProviderContext): Promise<{ buffer: Buffer; mimeType: string }> {

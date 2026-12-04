@@ -4,6 +4,7 @@ import {
   index,
   integer,
   jsonb,
+  numeric,
   pgTable,
   primaryKey,
   text,
@@ -34,11 +35,20 @@ export interface TryOnGarmentRef {
 
 export interface TryOnStep {
   index: number;
+  /** Rang de la tentative pour cette étape : 0 = fournisseur choisi, 1+ = fournisseur de repli. */
+  attempt?: number;
   provider: string;
   model: string;
   status: 'succeeded' | 'failed';
   durationMs: number;
+  /** Coût de l'appel en centimes USD (quatre décimales). */
   costCents: number;
+  /** Faux si le fournisseur a pu facturer l'appel sans que le montant puisse être vérifié. */
+  costCertain?: boolean;
+  /** Crédits consommés chez le fournisseur, lorsqu'il facture en crédits. */
+  credits?: number;
+  /** Détail du calcul du coût. */
+  costBasis?: string;
   providerJobId?: string;
   error?: string;
 }
@@ -278,8 +288,12 @@ export const tryonJobs = pgTable(
     errorCode: text('error_code'),
     errorMessage: text('error_message'),
     generations: integer('generations').notNull().default(0),
-    estimatedCostCents: integer('estimated_cost_cents').notNull().default(0),
-    actualCostCents: integer('actual_cost_cents'),
+    // Coûts en centimes USD avec quatre décimales (0,075 USD = 7,5 centimes) : un entier perdrait la précision.
+    estimatedCostCents: numeric('estimated_cost_cents', { precision: 14, scale: 4, mode: 'number' }).notNull().default(0),
+    /** Somme des coûts certains (consommation renvoyée par le fournisseur ou tarif déterministe). */
+    actualCostCents: numeric('actual_cost_cents', { precision: 14, scale: 4, mode: 'number' }),
+    /** Somme des coûts que le fournisseur a pu facturer sans que l'on puisse le vérifier (délai, coupure, 200 sans image). */
+    uncertainCostCents: numeric('uncertain_cost_cents', { precision: 14, scale: 4, mode: 'number' }),
     creditsCharged: integer('credits_charged').notNull().default(0),
     usedFreeQuota: boolean('used_free_quota').notNull().default(false),
     reservationId: uuid('reservation_id'),
@@ -397,7 +411,8 @@ export const providerConfigs = pgTable(
     isDefault: boolean('is_default').notNull().default(false),
     config: jsonb('config').$type<Record<string, unknown>>().notNull().default({}),
     secretEnc: text('secret_enc'),
-    costPerGenerationCents: integer('cost_per_generation_cents').notNull().default(0),
+    /** Coût forcé par l'administrateur (centimes USD) ; nul = grille tarifaire du catalogue. */
+    costPerGenerationCents: numeric('cost_per_generation_cents', { precision: 14, scale: 4, mode: 'number' }),
     currency: text('currency').notNull().default('USD'),
     dataRetention: text('data_retention').notNull().default(''),
     trainsOnData: boolean('trains_on_data').notNull().default(false),
@@ -420,7 +435,11 @@ export const aiUsageLogs = pgTable(
     jobId: uuid('job_id'),
     status: text('status').notNull(),
     durationMs: integer('duration_ms'),
-    costCents: integer('cost_cents').notNull().default(0),
+    costCents: numeric('cost_cents', { precision: 14, scale: 4, mode: 'number' }).notNull().default(0),
+    /** Faux si le fournisseur a pu facturer un montant que l'on ne peut pas vérifier. */
+    costCertain: boolean('cost_certain').notNull().default(true),
+    /** Origine du montant : consommation renvoyée par le fournisseur, tarif publié, coût forcé… */
+    costBasis: text('cost_basis'),
     currency: text('currency').notNull().default('USD'),
     tokensIn: integer('tokens_in'),
     tokensOut: integer('tokens_out'),

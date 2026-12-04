@@ -7,6 +7,7 @@ import { notFound } from '../../lib/errors';
 import { parse } from '../../lib/validation';
 import { authOf, type createAuthGuards } from '../../plugins/auth';
 import { fileDto } from '../files/routes';
+import { DEFAULT_ROUTING, parseRouting, ROUTING_SETTING_KEY } from './routing';
 import { TryOnService } from './service';
 
 const photoSchema = z.object({
@@ -18,6 +19,7 @@ const photoSchema = z.object({
 const tryOnSchema = z.object({
   personFileId: z.uuid(),
   garmentIds: z.array(z.uuid()).min(1).max(4),
+  /** Ignoré pour les comptes ordinaires : seul un administrateur peut imposer un fournisseur (essais). */
   provider: z.string().trim().max(40).optional(),
 });
 
@@ -28,22 +30,40 @@ export function registerTryOnRoutes(app: FastifyInstance, ctx: AppContext, guard
   app.get('/tryon/status', { preHandler: requireAuth }, async () => {
     const providers = await ctx.providers.list('tryon');
     const ready = providers.filter((p) => p.ready);
+    const spendLocked = await service.spendLocked();
+    const enabled = await ctx.settings.isEnabled('tryon');
+    const message = !enabled
+      ? 'L’essayage virtuel est désactivé pour le moment.'
+      : !ready.length
+        ? 'Aucun fournisseur d’essayage IA n’est activé. L’essayage n’est pas disponible tant qu’un fournisseur n’est pas configuré.'
+        : spendLocked
+          ? 'Les appels aux fournisseurs d’essayage sont verrouillés (verrou de dépense actif). Aucun crédit n’est débité.'
+          : null;
     return {
-      enabled: await ctx.settings.isEnabled('tryon'),
-      available: ready.length > 0,
-      providers: providers.map((p) => ({
-        provider: p.provider,
-        label: p.label,
-        ready: p.ready,
-        multiGarment: ctx.providers.tryOn(p.provider)?.capabilities.multiGarment ?? false,
-        costPerGenerationCents: p.costPerGenerationCents,
-        currency: p.currency,
-        dataRetention: p.dataRetention,
-        trainsOnData: p.trainsOnData,
-      })),
-      message: ready.length
-        ? null
-        : 'Aucun fournisseur d’essayage IA n’est activé. L’essayage n’est pas disponible tant qu’un fournisseur n’est pas configuré.',
+      enabled,
+      spendLocked,
+      available: enabled && !spendLocked && ready.length > 0,
+      // Fournisseur à utiliser pour les tenues de plusieurs pièces, s'il est opérationnel.
+      routing: parseRouting(await ctx.settings.getValue(ROUTING_SETTING_KEY, DEFAULT_ROUTING)),
+      providers: providers
+        .filter((p) => p.status === 'active')
+        .map((p) => {
+          const impl = ctx.providers.tryOn(p.provider);
+          const capabilities = impl ? (impl.capabilitiesFor?.(p.config) ?? impl.capabilities) : null;
+          return {
+            provider: p.provider,
+            label: p.label,
+            ready: p.ready,
+            multiGarment: capabilities?.multiGarment ?? false,
+            supportedSlots: capabilities?.supportedSlots ?? [],
+            costPerGenerationCents: p.costPerGenerationCents,
+            costBasis: p.costBasis,
+            currency: p.currency,
+            dataRetention: p.dataRetention,
+            trainsOnData: p.trainsOnData,
+          };
+        }),
+      message,
     };
   });
 
@@ -131,9 +151,9 @@ export function registerTryOnRoutes(app: FastifyInstance, ctx: AppContext, guard
   });
 
   app.post('/tryon', { preHandler: requireAuth, config: { rateLimit: { max: 20, timeWindow: '10 minutes' } } }, async (req, reply) => {
-    const { userId } = authOf(req);
+    const { userId, role } = authOf(req);
     const body = parse(tryOnSchema, req.body);
-    const job = await service.createJob(userId, body);
+    const job = await service.createJob(userId, body, { isAdmin: role === 'admin' });
     // La génération se poursuit en arrière-plan ; le client interroge GET /tryon/:id.
     void service.runJob(job.id).catch((err) => {
       console.error('[tryon] exécution impossible', err);

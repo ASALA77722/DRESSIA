@@ -5,6 +5,10 @@ que cela coûte et ce qu'il reste à faire pour lancer l'application. Les chiffr
 ordres de grandeur relevés dans les documentations des fournisseurs ; ils doivent être confirmés par
 des factures réelles avant toute commercialisation.
 
+Le choix du fournisseur d'essayage fait l'objet d'une étude séparée :
+[`docs/ETUDE-FOURNISSEURS-ESSAYAGE.md`](ETUDE-FOURNISSEURS-ESSAYAGE.md), qui compare FASHN AI,
+Google Vertex AI, fal.ai, Segmind et Perfect Corp sur dix critères.
+
 ## 1. En bref
 
 - **Le socle est construit et vérifié** : comptes, dressing avec détection automatique de la
@@ -12,7 +16,7 @@ des factures réelles avant toute commercialisation.
 - **Les fonctions qui dépendent de services externes ne sont pas connectées** : essayage IA,
   styliste par modèle de langage, shopping eBay, paiements, e-mails. L'application affiche un
   message explicite à chaque fois ; rien n'est simulé.
-- **Le coût de l'essayage (0,03 à 0,30 USD par image) commande le modèle économique** : c'est lui
+- **Le coût de l'essayage (0,034 à 0,375 USD par image) commande le modèle économique** : c'est lui
   qui détermine le prix du crédit, la taille du quota gratuit et la rentabilité de l'abonnement.
 - **Un lancement public est envisageable fin février 2027** si les décisions sont prises en
   semaine 1 et qu'un développeur travaille à temps plein.
@@ -23,7 +27,7 @@ des factures réelles avant toute commercialisation.
 
 ### 2.1 API (`apps/api`)
 
-Fastify 5, TypeScript, Drizzle ORM, 29 tables, 78 routes sous `/api/v1`. Base PostgreSQL en
+Fastify 5, TypeScript, Drizzle ORM, 29 tables, 83 routes sous `/api/v1`. Base PostgreSQL en
 production (`DATABASE_URL`) ou PGlite embarqué en développement.
 
 | Domaine | Contenu |
@@ -33,7 +37,7 @@ production (`DATABASE_URL`) ou PGlite embarqué en développement.
 | Dressing | Analyse (catégorie et couleur), création, filtres, favoris, « porté », catégories personnalisées |
 | Tenues | Composition manuelle, suggestions par règles (couleurs, occasion, saison, préférences), enregistrement |
 | Styliste | Conversation, moteur à règles, branchement d'un modèle de langage sous quota, enregistrement d'une proposition |
-| Essayage | Photos personnelles, travaux de génération, cinq fournisseurs prévus, quota, crédits, reprise, récupération après redémarrage |
+| Essayage | Photos personnelles, travaux de génération, catalogue de fournisseurs (FASHN v1.6 et Max, Gemini, fal.ai ; Vertex VTO retiré), routage et repli, verrou de dépense, coûts estimés, réels et non vérifiés, quota, crédits, reprise, récupération après redémarrage |
 | Shopping | eBay Browse (OAuth, recherche, favoris, comparaison), recherche par photo |
 | Facturation | Offres, registre des crédits immuable, réservations, Stripe Checkout et webhook, RevenueCat |
 | Administration | Indicateurs, utilisateurs, offres, fournisseurs, réglages, drapeaux, erreurs, usage IA, journal d'audit, travaux, paiements |
@@ -78,8 +82,10 @@ classes faibles (blazers, sweat-shirts, polos) doivent être améliorées avant 
 
 ### 2.4 Vérifications effectuées
 
-- 48 tests API (base en mémoire, images réelles, envois multipart, courriels simulés) et 14 tests
+- 91 tests API (base en mémoire, images réelles, envois multipart, courriels simulés) et 14 tests
   mobiles ; la vérification des types passe sur les deux applications.
+- Outils de qualité des essayages (`tools/quality`) vérifiés de bout en bout sur un faux fournisseur,
+  sans appel réseau ni dépense : campagne complète, graine 42, coûts, notation.
 - Trois scénarios de bout en bout dans Chromium sans affichage (`tools/e2e`) : inscription et ajout
   de trois vêtements avec détection automatique, fonctionnalités d'un compte rempli (styliste,
   tenues, catégories, shopping, essayage, profil, crédits, préférences, confidentialité,
@@ -93,7 +99,7 @@ classes faibles (blazers, sweat-shirts, polos) doivent être améliorées avant 
 
 | Service | État | Ce qu'il faut | Coût |
 | --- | --- | --- | --- |
-| Essayage IA | Aucun fournisseur actif | Un compte chez un fournisseur et une clé | 0,03 à 0,30 USD par image |
+| Essayage IA | Aucun fournisseur actif, verrou de dépense actif | Un compte chez un fournisseur et une clé, puis lever le verrou | 0,034 à 0,375 USD par image |
 | Styliste (texte) | Moteur à règles actif | Une clé (Gemini, Groq, Mistral, OpenAI…) | Nul à quelques euros par mois |
 | Shopping | Aucune boutique | Un compte développeur eBay | Gratuit, commission d'affiliation |
 | Paiements | Offres payantes désactivées | Comptes Stripe et RevenueCat | Commission par transaction |
@@ -108,10 +114,10 @@ Il n'existe pas d'API spécialisée gratuite. Les tarifs relevés :
 
 | Fournisseur | Coût par image | Particularités |
 | --- | --- | --- |
-| Google Vertex AI Virtual Try-On | 0,060 USD | Région européenne possible, filigrane SynthID, données non utilisées pour l'entraînement, modèle retiré le 20 janvier 2027 |
+| Google Vertex AI Virtual Try-On | 0,060 USD | Région européenne possible, filigrane SynthID, données non utilisées pour l'entraînement, modèle déprécié le 14 septembre 2026 et retiré le 15 mars 2027, vêtements seuls |
 | FASHN Try-On v1.6 | 0,075 USD | 5 à 17 s, un vêtement par appel, sorties conservées 3 jours, pas d'entraînement sans accord, pas de suppression |
-| fal.ai (Kling Kolors) | ≈ 0,070 USD | Conditions de conservation à vérifier |
-| FASHN Try-On Max | ≈ 0,300 USD | Prend en charge chaussures, chapeaux, sacs, bijoux |
+| fal.ai (Kling Kolors) | ≈ 0,070 USD | Modèle déprécié ; conditions de conservation à vérifier |
+| FASHN Try-On Max | 0,075 à 0,375 USD | 1 à 5 crédits selon le mode et la résolution (0,150 USD par défaut en 1K) ; prend en charge chaussures, chapeaux, sacs, bijoux |
 | Google Gemini (Nano Banana) | ≈ 0,034 USD | Modèle généraliste, plusieurs vêtements en un appel, qualité d'essayage non garantie |
 
 Points d'attention :
@@ -187,7 +193,7 @@ généreux.
 | Coût de l'essayage par utilisateur | Marge négative si le quota est mal dimensionné | Plafond global, tarif fondé sur le coût réel, quota gratuit réduit |
 | Abus du quota gratuit | Comptes multiples | Vérification de l'adresse e-mail, limitation par empreinte |
 | Qualité de l'essayage | Déception, remboursement | Essais comparatifs sur un jeu de photos réelles avant ouverture |
-| Dépendance à un fournisseur | Hausse de prix, arrêt du service (Vertex : janvier 2027) | Abstraction déjà en place, second fournisseur testé |
+| Dépendance à un fournisseur | Hausse de prix, arrêt du service (Vertex : 15 mars 2027) | Abstraction déjà en place, second fournisseur testé |
 | Photos de personnes | Responsabilité, conformité | Région européenne, conservation courte, suppression, information claire |
 | Contenu généré inapproprié | Retrait des stores, réputation | Modération chez le fournisseur, signalement, conditions d'utilisation |
 | PGlite et stockage local | Une seule instance, pas de sauvegarde | PostgreSQL managé et stockage objet en production |
@@ -218,8 +224,10 @@ généreux.
 
 1. **Nom commercial et statut juridique.** Le code utilise « Ourlet » ; le changer suppose de
    modifier `BRAND_NAME`, `app.json` et les identifiants d'application.
-2. **Fournisseur d'essayage.** Recommandation : Vertex AI si l'hébergement européen et la
-   traçabilité comptent ; FASHN v1.6 si la qualité prime. Tester les deux sur les mêmes photos.
+2. **Fournisseur d'essayage.** L'étude [`docs/ETUDE-FOURNISSEURS-ESSAYAGE.md`](ETUDE-FOURNISSEURS-ESSAYAGE.md)
+   retient FASHN AI (Try-On Max pour la qualité, v1.6 pour la rapidité), avec Google Gemini sur
+   Vertex en complément pour les tenues à plusieurs pièces. Vertex `virtual-try-on-001` est écarté
+   (retiré le 15 mars 2027). À confirmer par un essai sur les mêmes photos.
 3. **Tarifs et quotas.** Valider le prix du crédit à partir du coût mesuré, puis activer les offres
    payantes.
 4. **Hébergement de production.** Région européenne, PostgreSQL managé, stockage objet.

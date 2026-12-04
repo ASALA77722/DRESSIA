@@ -144,11 +144,17 @@ export interface Proposal {
 
 export interface TryOnStep {
   index: number;
+  /** Rang de la tentative : 0 = fournisseur choisi, 1+ = fournisseur de repli. */
+  attempt?: number;
   provider: string;
   model: string;
   status: 'succeeded' | 'failed';
   durationMs: number;
   costCents: number;
+  /** Faux si le fournisseur a pu facturer l'appel sans que le montant puisse être vérifié. */
+  costCertain?: boolean;
+  credits?: number;
+  costBasis?: string;
   error?: string;
 }
 

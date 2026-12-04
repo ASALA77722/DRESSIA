@@ -38,12 +38,33 @@ export class ProviderError extends Error {
   readonly code: string;
   readonly retryable: boolean;
   readonly providerStatus?: number;
+  /**
+   * Coût engagé chez le fournisseur malgré l'échec. Absent = aucun coût (certain).
+   * `certain: false` = le fournisseur a pu facturer (délai dépassé, coupure réseau, réponse incomplète).
+   */
+  readonly cost?: { usd: number; certain: boolean };
 
-  constructor(code: string, message: string, opts: { retryable?: boolean; providerStatus?: number } = {}) {
+  constructor(
+    code: string,
+    message: string,
+    opts: { retryable?: boolean; providerStatus?: number; cost?: { usd: number; certain: boolean } } = {}
+  ) {
     super(message);
     this.name = 'ProviderError';
     this.code = code;
     this.retryable = opts.retryable ?? false;
     this.providerStatus = opts.providerStatus;
+    this.cost = opts.cost;
   }
+}
+
+/**
+ * Un échec justifie-t-il d'essayer un autre fournisseur ? Oui pour les pannes (réseau, délai, quota,
+ * authentification, facturation), non pour un refus lié au contenu (pose, modération, image illisible),
+ * qui échouerait de la même façon ailleurs.
+ */
+export function allowsFallback(err: unknown): boolean {
+  if (!(err instanceof ProviderError)) return false;
+  if (err.retryable) return true;
+  return ['PROVIDER_AUTH', 'PROVIDER_BILLING', 'PROVIDER_CONFIG', 'PROVIDER_RATE_LIMIT', 'TIMEOUT', 'NETWORK_ERROR'].includes(err.code);
 }

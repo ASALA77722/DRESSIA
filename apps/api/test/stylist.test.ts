@@ -1,4 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { desc, eq } from 'drizzle-orm';
+import { aiUsageLogs } from '../src/db/schema';
+import { textCallCost } from '../src/modules/stylist/pricing';
 import { createTestServer, registerUser, solidImage, uploadFile, type TestServer } from './helpers';
 
 const json = (body: unknown, status = 200) =>
@@ -129,6 +132,71 @@ describe('styliste', () => {
     expect(prompt).toContain('Ne déduis aucune caractéristique sensible');
   });
 
+  it('appelle Gemini 4 Hydrogen avec un niveau de réflexion bas et calcule le coût à partir des jetons', async () => {
+    await server.ctx.providers.save('llm', 'openai-compatible', { isEnabled: false }, null);
+    await server.ctx.providers.save('llm', 'gemini', { isEnabled: true, secret: 'test-key', config: { model: 'gemini-4-hydrogen' } }, null);
+    let body: Record<string, unknown> = {};
+    let apiKey = '';
+    server.ctx.fetchImpl = async (url, init) => {
+      expect(url).toBe('https://generativelanguage.googleapis.com/v1beta/models/gemini-4-hydrogen:generateContent');
+      body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+      apiKey = (init?.headers as Record<string, string>)['x-goog-api-key'] ?? '';
+      return json({
+        candidates: [
+          {
+            content: {
+              parts: [
+                {
+                  text: JSON.stringify({
+                    reply: 'Voici une tenue sobre.',
+                    proposals: [{ title: 'Sobre', garmentIds: [topId, bottomId], explanation: 'Bleu et noir.' }],
+                  }),
+                },
+              ],
+            },
+            finishReason: 'STOP',
+          },
+        ],
+        usageMetadata: { promptTokenCount: 1000, candidatesTokenCount: 200, thoughtsTokenCount: 150, cachedContentTokenCount: 400 },
+      });
+    };
+    const res = await server.app.inject({
+      method: 'POST',
+      url: '/api/v1/stylist/messages',
+      headers: auth(),
+      payload: { content: 'Une tenue pour le travail' },
+    });
+    expect(res.statusCode).toBe(201);
+    expect(res.json().engine).toBe('llm');
+    expect(res.json().message.engine).toBe('llm:gemini-4-hydrogen');
+    expect(apiKey).toBe('test-key');
+    // La température n'est pas envoyée (Gemini 4 l'ignore) ; la réflexion est réglée sur « low » ;
+    // la limite de jetons laisse de la place à la réflexion et à la réponse.
+    expect(body.generationConfig).toEqual({
+      maxOutputTokens: 8192,
+      responseMimeType: 'application/json',
+      thinkingConfig: { thinkingLevel: 'low' },
+    });
+    expect(body).not.toHaveProperty('temperature');
+    expect(JSON.stringify(body)).not.toContain('base64');
+
+    const [log] = await server.handle.db
+      .select()
+      .from(aiUsageLogs)
+      .where(eq(aiUsageLogs.kind, 'stylist'))
+      .orderBy(desc(aiUsageLogs.createdAt))
+      .limit(1);
+    expect(log!.model).toBe('gemini-4-hydrogen');
+    expect(log!.tokensIn).toBe(1000);
+    expect(log!.tokensOut).toBe(200);
+    // (600 jetons × 1,50 + 400 en cache × 0,075 + 350 jetons de sortie et de réflexion × 7,50) / million = 0,003555 USD.
+    expect(log!.costCents).toBeCloseTo(0.3555, 6);
+    // Majorant : un projet en palier gratuit ne paie rien, l'API ne dit pas quel palier utilise la clé.
+    expect(log!.costCertain).toBe(false);
+    expect(log!.costBasis).toContain('Gemini 4 Hydrogen');
+    expect(log!.costBasis).toContain('palier gratuit');
+  });
+
   it('retombe sur les règles si le modèle échoue', async () => {
     server.ctx.fetchImpl = async () => json({ error: { message: 'indisponible' } }, 500);
     const res = await server.app.inject({
@@ -140,6 +208,32 @@ describe('styliste', () => {
     expect(res.statusCode).toBe(201);
     expect(res.json().engine).toBe('rules');
     expect(res.json().message.proposals.length).toBeGreaterThan(0);
+    const [log] = await server.handle.db
+      .select()
+      .from(aiUsageLogs)
+      .where(eq(aiUsageLogs.kind, 'stylist'))
+      .orderBy(desc(aiUsageLogs.createdAt))
+      .limit(1);
+    expect(log!.status).toBe('failed');
+    expect(log!.costCents).toBe(0);
+    // Une erreur serveur a pu être facturée sans que l'on puisse le vérifier.
+    expect(log!.costCertain).toBe(false);
+  });
+
+  it('calcule le coût d’un appel de texte, ou renvoie le coût de référence', () => {
+    const hydrogen = textCallCost('gemini', 'gemini-4-hydrogen', { tokensIn: 1000, tokensOut: 200, reasoningTokens: 150, cachedTokensIn: 400 }, { cents: 0, basis: 'aucun coût de référence' });
+    expect(hydrogen.usd).toBeCloseTo(0.003555, 9);
+    expect(hydrogen.certain).toBe(false);
+    // Sans jetons renvoyés, ou pour un modèle au tarif non vérifié : coût de référence, non vérifié.
+    const noUsage = textCallCost('gemini', 'gemini-4-hydrogen', {}, { cents: 5, basis: 'coût forcé par l’administrateur' });
+    expect(noUsage.usd).toBe(0.05);
+    expect(noUsage.basis).toContain('coût forcé');
+    const unknown = textCallCost('openai-compatible', 'test-model', { tokensIn: 10, tokensOut: 5 }, { cents: 0, basis: 'aucun coût de référence' });
+    expect(unknown.usd).toBe(0);
+    expect(unknown.basis).toContain('non vérifié');
+    // Le cache ne peut pas dépasser l'entrée, et les jetons de réflexion sont facturés en sortie.
+    const capped = textCallCost('gemini', 'gemini-4-hydrogen', { tokensIn: 100, tokensOut: 0, cachedTokensIn: 500 }, { cents: 0, basis: '' });
+    expect(capped.usd).toBeCloseTo((100 * 0.075) / 1e6, 12);
   });
 
   it('conserve puis efface l’historique', async () => {

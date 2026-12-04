@@ -9,6 +9,7 @@ import { Banner, Button, Card, Chip, EmptyState, Input, Loading, Row, Screen, Se
 import { useAuth } from '@/store/auth';
 import { useTheme } from '@/theme/ThemeProvider';
 import { SPACING } from '@/theme/tokens';
+import { confirmDialog } from '@/utils/dialog';
 import { makeUuid } from '@/utils/uuid';
 
 type Tab = 'synthese' | 'utilisateurs' | 'fournisseurs' | 'offres' | 'activite';
@@ -17,9 +18,14 @@ interface Metrics {
   generatedAt: string;
   users: { total: number; premium: number; suspended: number; new30d: number };
   content: { garments: number; outfits: number };
-  tryon: { byStatus: Record<string, { jobs: number; generations: number }>; generations: number };
+  tryon: {
+    byStatus: Record<string, { jobs: number; generations: number }>;
+    generations: number;
+    spendLocked: boolean;
+    cost: { estimatedCents: number; actualCents: number; uncertainCents: number; currency: string };
+  };
   ai: {
-    byProvider: Array<{ kind: string; provider: string; currency: string; calls: number; failures: number; costCents: number }>;
+    byProvider: Array<{ kind: string; provider: string; currency: string; calls: number; failures: number; costCents: number; uncertainCostCents: number }>;
     estimatedCostEurCents: number;
     usdToEur: number;
     note: string;
@@ -46,15 +52,44 @@ interface ProviderSummary {
   kind: 'tryon' | 'llm';
   provider: string;
   label: string;
+  status: 'active' | 'retired';
+  retiredReason: string | null;
   isEnabled: boolean;
   isDefault: boolean;
   ready: boolean;
   hasSecret: boolean;
+  /** Empreinte non réversible de la clé chargée : aucun caractère de la clé n'est renvoyé. */
+  secretFingerprint: string | null;
+  model: string | null;
+  modelAllowed: boolean;
+  modelWarning: string | null;
   costPerGenerationCents: number;
+  costOverrideCents: number | null;
+  costBasis: string;
   currency: string;
   dataRetention: string;
   trainsOnData: boolean;
   notes: string;
+}
+
+interface RoutingState {
+  spendLocked: boolean;
+  routing: { multiGarment: string | null; fallbacks: string[] };
+  providers: Array<{ provider: string; label: string; status: 'active' | 'retired'; ready: boolean; isDefault: boolean; multiGarment: boolean }>;
+}
+
+interface AdminJob {
+  id: string;
+  status: string;
+  provider: string | null;
+  model: string | null;
+  generations: number;
+  creditsCharged: number;
+  estimatedCostCents: number;
+  actualCostCents: number | null;
+  uncertainCostCents: number | null;
+  errorCode: string | null;
+  createdAt: string;
 }
 
 interface Source {
@@ -140,11 +175,8 @@ export default function AdminScreen() {
     { enabled: isAdmin && tab === 'fournisseurs' }
   );
   const plans = useApiQuery<{ plans: Plan[] }>(['admin', 'plans'], '/admin/plans', { enabled: isAdmin && tab === 'offres' });
-  const jobs = useApiQuery<{ jobs: Array<{ id: string; status: string; provider: string | null; generations: number; creditsCharged: number; errorCode: string | null; createdAt: string }> }>(
-    ['admin', 'jobs'],
-    '/admin/jobs?limit=30',
-    { enabled: isAdmin && tab === 'activite' }
-  );
+  const routing = useApiQuery<RoutingState>(['admin', 'tryon-routing'], '/admin/tryon/routing', { enabled: isAdmin && tab === 'fournisseurs' });
+  const jobs = useApiQuery<{ jobs: AdminJob[] }>(['admin', 'jobs'], '/admin/jobs?limit=30', { enabled: isAdmin && tab === 'activite' });
   const aiUsage = useApiQuery<{ usage: LogRow[] }>(['admin', 'ai-usage'], '/admin/ai-usage?limit=30', { enabled: isAdmin && tab === 'activite' });
   const payments = useApiQuery<{ payments: AdminPayment[] }>(['admin', 'payments'], '/admin/payments?limit=30', { enabled: isAdmin && tab === 'activite' });
   const audit = useApiQuery<{ audit: LogRow[] }>(['admin', 'audit'], '/admin/audit?limit=30', { enabled: isAdmin && tab === 'activite' });
@@ -157,6 +189,35 @@ export default function AdminScreen() {
     } catch (err) {
       toast.show(errorMessage(err), 'error');
     }
+  }
+
+  async function toggleSpendLock(locked: boolean) {
+    if (
+      !locked &&
+      !(await confirmDialog(
+        'Lever le verrou de dépense ?',
+        'Les essayages pourront envoyer des photos aux fournisseurs activés et générer des coûts. Vérifiez le plafond mensuel avant de confirmer.',
+        'Lever le verrou',
+        false
+      ))
+    ) {
+      return;
+    }
+    void run(
+      () => apiRequest('/admin/tryon/spend-lock', { method: 'PUT', body: { locked } }),
+      ['tryon-routing', 'metrics'],
+      locked ? 'Appels aux fournisseurs verrouillés.' : 'Appels aux fournisseurs autorisés.'
+    );
+  }
+
+  function saveRouting(multiGarment: string | null, fallbacks: string[]) {
+    void run(() => apiRequest('/admin/tryon/routing', { method: 'PUT', body: { multiGarment, fallbacks } }), ['tryon-routing'], 'Routage mis à jour.');
+  }
+
+  function toggleFallback(provider: string) {
+    const current = routing.data?.routing.fallbacks ?? [];
+    const next = current.includes(provider) ? current.filter((p) => p !== provider) : [...current, provider].slice(0, 5);
+    saveRouting(routing.data?.routing.multiGarment ?? null, next);
   }
 
   if (!isAdmin) {
@@ -190,8 +251,13 @@ export default function AdminScreen() {
               <Stat label="Vêtements" value={metrics.data.content.garments} />
               <Stat label="Tenues" value={metrics.data.content.outfits} />
               <Stat label="Générations" value={metrics.data.tryon.generations} />
+              <Stat label="Coût vérifié" value={`${(metrics.data.tryon.cost.actualCents / 100).toFixed(3)} ${metrics.data.tryon.cost.currency}`} />
+              <Stat label="Coût non vérifié" value={`${(metrics.data.tryon.cost.uncertainCents / 100).toFixed(3)} ${metrics.data.tryon.cost.currency}`} />
               <Stat label="Erreurs (24 h)" value={metrics.data.errors.last24h} />
             </Card>
+            <Txt variant="caption" color={colors.textMuted}>
+              Coût des essayages : montants vérifiés (consommation renvoyée par le fournisseur) et montants que le fournisseur a pu facturer sans vérification possible (délai dépassé, coupure).
+            </Txt>
 
             <SectionTitle>Coûts IA</SectionTitle>
             <Card style={{ gap: 6 }}>
@@ -200,6 +266,7 @@ export default function AdminScreen() {
               {metrics.data.ai.byProvider.map((row) => (
                 <Txt key={`${row.kind}-${row.provider}-${row.currency}`} variant="caption" color={colors.textMuted}>
                   {row.kind} · {row.provider} : {row.calls} appel(s), {row.failures} échec(s), {(row.costCents / 100).toFixed(2)} {row.currency}
+                  {row.uncertainCostCents > 0 ? ` (dont ${(row.uncertainCostCents / 100).toFixed(2)} non vérifié)` : ''}
                 </Txt>
               ))}
               {!metrics.data.ai.byProvider.length ? <Txt variant="body" color={colors.textMuted}>Aucun appel IA enregistré.</Txt> : null}
@@ -338,31 +405,108 @@ export default function AdminScreen() {
 
       {tab === 'fournisseurs' ? (
         <>
+          <SectionTitle>Appels aux fournisseurs d’essayage</SectionTitle>
+          <Card style={{ gap: SPACING.sm }}>
+            <Txt variant="label" color={routing.data?.spendLocked ? colors.success : colors.danger}>
+              {routing.data?.spendLocked
+                ? 'Verrou de dépense actif : aucun appel n’est envoyé aux fournisseurs'
+                : 'Verrou de dépense levé : les fournisseurs activés peuvent être appelés'}
+            </Txt>
+            <Txt variant="caption" color={colors.textMuted}>
+              Le verrou est actif par défaut. Le lever autorise les essayages à envoyer des photos aux fournisseurs activés et à générer des coûts. Un fournisseur sans clé ou retiré n’est jamais appelé.
+            </Txt>
+            <Button
+              label={routing.data?.spendLocked ? 'Lever le verrou (autoriser les appels)' : 'Verrouiller les appels'}
+              variant={routing.data?.spendLocked ? 'secondary' : 'danger'}
+              onPress={() => void toggleSpendLock(!routing.data?.spendLocked)}
+            />
+          </Card>
+
           <SectionTitle>Fournisseurs IA</SectionTitle>
           {providers.isLoading ? (
             <Loading />
           ) : (
-            providers.data?.providers.map((p) => (
-              <Card key={`${p.kind}:${p.provider}`} style={{ gap: 6 }}>
-                <Row style={{ justifyContent: 'space-between' }}>
-                  <Txt variant="title">{p.label}</Txt>
-                  <Chip label={p.isEnabled ? 'Activé' : 'Désactivé'} selected={p.isEnabled} onPress={() => void run(() => apiRequest(`/admin/providers/${p.kind}/${p.provider}`, { method: 'PUT', body: { isEnabled: !p.isEnabled } }), ['providers', 'metrics'], 'Fournisseur mis à jour.')} />
-                </Row>
-                <Txt variant="caption" color={p.ready ? colors.success : colors.warning}>
-                  {p.ready ? 'Opérationnel' : p.hasSecret ? 'Clé enregistrée mais fournisseur inactif' : 'Aucune clé enregistrée : non opérationnel'}
-                  {p.isDefault ? ' · par défaut' : ''}
-                </Txt>
-                <Txt variant="caption" color={colors.textMuted}>
-                  {p.kind} · coût : {(p.costPerGenerationCents / 100).toFixed(3)} {p.currency} · entraînement sur les données : {p.trainsOnData ? 'oui' : 'non'}
-                </Txt>
-                {p.dataRetention ? <Txt variant="caption" color={colors.textMuted}>Conservation : {p.dataRetention}</Txt> : null}
-                {p.notes ? <Txt variant="caption" color={colors.textMuted}>{p.notes}</Txt> : null}
-              </Card>
-            ))
+            providers.data?.providers.map((p) => {
+              const retired = p.status === 'retired';
+              return (
+                <Card key={`${p.kind}:${p.provider}`} style={{ gap: 6 }}>
+                  <Row style={{ justifyContent: 'space-between' }}>
+                    <Txt variant="title">{p.label}</Txt>
+                    <Chip
+                      label={retired ? 'Retiré' : p.isEnabled ? 'Activé' : 'Désactivé'}
+                      selected={p.isEnabled}
+                      onPress={
+                        retired
+                          ? undefined
+                          : () =>
+                              void run(
+                                () => apiRequest(`/admin/providers/${p.kind}/${p.provider}`, { method: 'PUT', body: { isEnabled: !p.isEnabled } }),
+                                ['providers', 'metrics', 'tryon-routing'],
+                                'Fournisseur mis à jour.'
+                              )
+                      }
+                    />
+                  </Row>
+                  <Txt variant="caption" color={p.ready ? colors.success : retired ? colors.danger : colors.warning}>
+                    {retired
+                      ? 'Fournisseur retiré : ne peut plus être activé'
+                      : p.ready
+                        ? 'Opérationnel'
+                        : !p.hasSecret
+                          ? 'Aucune clé enregistrée : non opérationnel'
+                          : p.isEnabled
+                            ? 'Activé mais inopérationnel : modèle ou configuration à corriger'
+                            : 'Clé enregistrée mais fournisseur désactivé'}
+                    {p.isDefault ? ' · par défaut' : ''}
+                  </Txt>
+                  {p.retiredReason ? <Txt variant="caption" color={colors.danger}>{p.retiredReason}</Txt> : null}
+                  <Txt variant="caption" color={colors.textMuted}>
+                    {p.kind} · modèle : {p.model ?? '—'} · coût : {(p.costPerGenerationCents / 100).toFixed(4)} {p.currency} par appel
+                    {p.costOverrideCents !== null ? ' (forcé par l’administrateur)' : ''} · entraînement sur les données : {p.trainsOnData ? 'oui' : 'non'}
+                  </Txt>
+                  {p.kind === 'tryon' ? <Txt variant="caption" color={colors.textMuted}>Calcul du coût : {p.costBasis}</Txt> : null}
+                  {p.modelWarning ? <Txt variant="caption" color={colors.danger}>{p.modelWarning}</Txt> : null}
+                  {p.secretFingerprint ? <Txt variant="caption" color={colors.textMuted}>Clé chargée : {p.secretFingerprint} (empreinte non réversible)</Txt> : null}
+                  {p.dataRetention ? <Txt variant="caption" color={colors.textMuted}>Conservation : {p.dataRetention}</Txt> : null}
+                  {p.notes ? <Txt variant="caption" color={colors.textMuted}>{p.notes}</Txt> : null}
+                </Card>
+              );
+            })
           )}
           <Txt variant="caption" color={colors.textMuted}>
             Les clés API se configurent côté serveur (variables d’environnement ou base). Elles ne sont jamais exposées à l’application mobile.
           </Txt>
+
+          <SectionTitle>Routage des essayages</SectionTitle>
+          <Card style={{ gap: SPACING.sm }}>
+            <Txt variant="caption" color={colors.textMuted}>
+              Fournisseur utilisé pour les tenues de plusieurs pièces, en un seul appel. Sans choix, le fournisseur par défaut enchaîne un appel par vêtement.
+            </Txt>
+            <Row gap={SPACING.sm} style={{ flexWrap: 'wrap' }}>
+              <Chip label="Aucun" selected={!routing.data?.routing.multiGarment} onPress={() => saveRouting(null, routing.data?.routing.fallbacks ?? [])} />
+              {routing.data?.providers
+                .filter((p) => p.status === 'active' && p.multiGarment)
+                .map((p) => (
+                  <Chip
+                    key={p.provider}
+                    label={p.label}
+                    selected={routing.data?.routing.multiGarment === p.provider}
+                    onPress={() => saveRouting(p.provider, routing.data?.routing.fallbacks ?? [])}
+                  />
+                ))}
+            </Row>
+            <Txt variant="caption" color={colors.textMuted}>
+              Ordre de repli si le fournisseur choisi est en panne. Un repli n’est utilisé que s’il fonctionne de la même façon que le fournisseur principal.
+            </Txt>
+            <Row gap={SPACING.sm} style={{ flexWrap: 'wrap' }}>
+              {routing.data?.providers
+                .filter((p) => p.status === 'active')
+                .map((p) => {
+                  const order = routing.data?.routing.fallbacks.indexOf(p.provider) ?? -1;
+                  return <Chip key={p.provider} label={order >= 0 ? `${order + 1}. ${p.label}` : p.label} selected={order >= 0} onPress={() => toggleFallback(p.provider)} />;
+                })}
+            </Row>
+          </Card>
 
           <SectionTitle>Sources shopping</SectionTitle>
           {sources.data?.sources.map((source) => (
@@ -442,7 +586,13 @@ export default function AdminScreen() {
                 <Row style={{ justifyContent: 'space-between' }}>
                   <View style={{ flex: 1 }}>
                     <Txt variant="label" color={job.status === 'failed' ? colors.danger : job.status === 'succeeded' ? colors.success : colors.text}>{job.status}</Txt>
-                    <Txt variant="caption" color={colors.textMuted}>{job.provider ?? '—'} · {job.generations} génération(s) · {job.creditsCharged} crédit(s) · {formatDate(job.createdAt)}</Txt>
+                    <Txt variant="caption" color={colors.textMuted}>
+                      {job.provider ?? '—'}{job.model ? ` (${job.model})` : ''} · {job.generations} génération(s) · {job.creditsCharged} crédit(s) · {formatDate(job.createdAt)}
+                    </Txt>
+                    <Txt variant="caption" color={colors.textMuted}>
+                      Coût vérifié : {((job.actualCostCents ?? 0) / 100).toFixed(4)} USD
+                      {job.uncertainCostCents ? ` · non vérifié : ${(job.uncertainCostCents / 100).toFixed(4)} USD` : ''} · estimé : {(job.estimatedCostCents / 100).toFixed(4)} USD
+                    </Txt>
                     {job.errorCode ? <Txt variant="caption" color={colors.danger}>{job.errorCode}</Txt> : null}
                   </View>
                 </Row>

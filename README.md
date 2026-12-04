@@ -23,9 +23,10 @@ apps/api      Fastify 5, Drizzle ORM, PostgreSQL (pg) ou PGlite embarqué, Sharp
 apps/mobile   Expo 58, React Native 0.88, expo-router, React Query
 tools/ml      Entraînement du classifieur de vêtements (PyTorch → ONNX)
 tools/e2e     Scénarios de bout en bout dans un navigateur sans affichage
+tools/quality Campagnes de qualité des essayages : jeu d'essai, coûts réels, notation
 ```
 
-L'API expose 78 routes sous `/api/v1` (comptes, fichiers, dressing, tenues, styliste, essayage,
+L'API expose 83 routes sous `/api/v1` (comptes, fichiers, dressing, tenues, styliste, essayage,
 shopping, facturation, profil, administration) et s'appuie sur 29 tables.
 
 ## Démarrage
@@ -50,11 +51,14 @@ l'API vient de `EXPO_PUBLIC_API_URL` ou de `extra.apiUrl` dans `apps/mobile/app.
 ## Vérifications
 
 ```bash
-npm test          # 48 tests API (Vitest, base en mémoire) + 14 tests mobiles (Jest)
+npm test          # 91 tests API (Vitest, base en mémoire) + 14 tests mobiles (Jest)
 npm run typecheck # TypeScript, API et mobile
 ```
 
 Les scénarios de bout en bout sont décrits dans [tools/e2e/README.md](tools/e2e/README.md).
+Les essais de qualité des essayages (jeu d'essai, campagne, notation) sont décrits dans
+[tools/quality/README.md](tools/quality/README.md) ; aucun appel n'y est envoyé sans autorisation
+explicite, et le verrou de dépense de l'API est actif par défaut.
 
 ## Classifieur de vêtements
 
@@ -77,7 +81,7 @@ Fournisseurs** (stockées chiffrées en base) ou définies dans `apps/api/.env` 
 
 | Service | Variables | Remarque |
 | --- | --- | --- |
-| Essayage IA | `FASHN_API_KEY`, `FAL_KEY`, `GOOGLE_*`, `GEMINI_API_KEY` | Prestations payantes, de 0,06 à 0,30 USD par image selon le fournisseur |
+| Essayage IA | `FASHN_API_KEY`, `FAL_KEY`, `GOOGLE_*`, `GEMINI_API_KEY` | Prestations payantes, de 0,034 à 0,375 USD par image selon le fournisseur et le modèle ; verrou de dépense actif par défaut |
 | Styliste (texte) | `GEMINI_API_KEY`, `GROQ_API_KEY`, `OPENAI_API_KEY`, `OPENAI_BASE_URL` | Sans clé, le styliste fonctionne à règles |
 | Shopping | `EBAY_CLIENT_ID`, `EBAY_CLIENT_SECRET`, `EBAY_MARKETPLACE` | Compte développeur eBay requis |
 | Paiements | `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `REVENUECAT_*` | Les offres payantes sont désactivées tant que les tarifs ne sont pas validés |
@@ -87,3 +91,5 @@ Fournisseurs** (stockées chiffrées en base) ou définies dans `apps/api/.env` 
 
 - [Analyse complète et calendrier](docs/ANALYSE-ET-CALENDRIER.md) : faisabilité, coûts, risques,
   conformité, feuille de route.
+- [Étude des fournisseurs d'essayage](docs/ETUDE-FOURNISSEURS-ESSAYAGE.md) : comparaison de FASHN AI,
+  Google Vertex AI, fal.ai, Segmind et Perfect Corp, et choix retenu.

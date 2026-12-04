@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { eq } from 'drizzle-orm';
 import Stripe from 'stripe';
 import { payments, users } from '../src/db/schema';
+import { secretFingerprint } from '../src/lib/crypto';
 import { createTestServer, registerUser, type TestServer } from './helpers';
 
 describe('paiements, crédits et administration', () => {
@@ -176,7 +177,8 @@ describe('paiements, crédits et administration', () => {
     expect(body.users.total).toBeGreaterThanOrEqual(1);
     expect(body.revenue.succeededEurCents).toBe(299);
     expect(body.credits.outstanding).toBe(10);
-    expect(body.providers.length).toBe(7);
+    expect(body.providers.length).toBe(8);
+    expect(body.tryon.spendLocked).toBe(true);
 
     const userList = await server.app.inject({ method: 'GET', url: '/api/v1/admin/users?q=paiement', headers: auth() });
     expect(userList.json().users).toHaveLength(1);
@@ -203,8 +205,30 @@ describe('paiements, crédits et administration', () => {
     });
     expect(provider.statusCode).toBe(200);
     expect(provider.json().provider.ready).toBe(true);
-    expect(provider.json().provider.secretMasked).toBe('sk-s••••••••alue');
+    // Le secret n'est jamais renvoyé : seule une empreinte non réversible permet de vérifier quelle clé est chargée.
+    expect(provider.json().provider.secretFingerprint).toBe(secretFingerprint('sk-secret-value'));
+    expect(provider.json().provider.secretFingerprint).not.toContain('sk-s');
     expect(provider.body).not.toContain('sk-secret-value');
+
+    const override = await server.app.inject({
+      method: 'PUT',
+      url: '/api/v1/admin/providers/tryon/fashn',
+      headers: auth(),
+      payload: { costPerGenerationCents: null },
+    });
+    expect(override.statusCode).toBe(200);
+    expect(override.json().provider.costOverrideCents).toBeNull();
+    // Sans coût forcé, la grille tarifaire du catalogue s'applique : 1 crédit FASHN v1.6 = 0,075 USD.
+    expect(override.json().provider.costPerGenerationCents).toBe(7.5);
+
+    const inConfig = await server.app.inject({
+      method: 'PUT',
+      url: '/api/v1/admin/providers/tryon/fashn',
+      headers: auth(),
+      payload: { config: { apiKey: 'sk-secret-value' } },
+    });
+    expect(inConfig.statusCode).toBe(400);
+    expect(inConfig.json().error.code).toBe('SECRET_IN_CONFIG');
 
     const training = await server.app.inject({
       method: 'PUT',
@@ -213,6 +237,72 @@ describe('paiements, crédits et administration', () => {
       payload: { trainsOnData: true },
     });
     expect(training.statusCode).toBe(400);
+
+    // Google : l'ancien modèle Virtual Try-On est retiré, et les modèles non pris en charge sont refusés.
+    const retired = await server.app.inject({
+      method: 'PUT',
+      url: '/api/v1/admin/providers/tryon/vertex',
+      headers: auth(),
+      payload: { isEnabled: true },
+    });
+    expect(retired.statusCode).toBe(400);
+    expect(retired.json().error.code).toBe('PROVIDER_RETIRED');
+
+    for (const [provider, model] of [
+      ['gemini', 'virtual-try-on-001'],
+      ['gemini-vertex', 'gemini-2.5-flash-image'],
+      ['fashn', 'tryon-v2'],
+    ] as const) {
+      const refused = await server.app.inject({
+        method: 'PUT',
+        url: `/api/v1/admin/providers/tryon/${provider}`,
+        headers: auth(),
+        payload: { config: { model } },
+      });
+      expect(refused.statusCode).toBe(400);
+      expect(refused.json().error.code).toBe('MODEL_NOT_ALLOWED');
+    }
+
+    const allowed = await server.app.inject({
+      method: 'PUT',
+      url: '/api/v1/admin/providers/tryon/gemini-vertex',
+      headers: auth(),
+      payload: { config: { model: 'gemini-3.1-flash-image', location: 'eu', imageSize: '1K' } },
+    });
+    expect(allowed.statusCode).toBe(200);
+    expect(allowed.json().provider.modelAllowed).toBe(true);
+
+    const routing = await server.app.inject({ method: 'GET', url: '/api/v1/admin/tryon/routing', headers: auth() });
+    expect(routing.statusCode).toBe(200);
+    expect(routing.json().spendLocked).toBe(true);
+    expect(routing.json().providers.find((p: { provider: string }) => p.provider === 'vertex').status).toBe('retired');
+
+    const badMulti = await server.app.inject({
+      method: 'PUT',
+      url: '/api/v1/admin/tryon/routing',
+      headers: auth(),
+      payload: { multiGarment: 'fashn', fallbacks: [] },
+    });
+    expect(badMulti.statusCode).toBe(400);
+    expect(badMulti.json().error.code).toBe('NOT_MULTI_GARMENT');
+
+    const badFallback = await server.app.inject({
+      method: 'PUT',
+      url: '/api/v1/admin/tryon/routing',
+      headers: auth(),
+      payload: { multiGarment: null, fallbacks: ['vertex'] },
+    });
+    expect(badFallback.statusCode).toBe(400);
+    expect(badFallback.json().error.code).toBe('UNKNOWN_PROVIDER');
+
+    const goodRouting = await server.app.inject({
+      method: 'PUT',
+      url: '/api/v1/admin/tryon/routing',
+      headers: auth(),
+      payload: { multiGarment: 'gemini-vertex', fallbacks: ['gemini'] },
+    });
+    expect(goodRouting.statusCode).toBe(200);
+    expect(goodRouting.json().routing).toEqual({ multiGarment: 'gemini-vertex', fallbacks: ['gemini'] });
 
     const flag = await server.app.inject({ method: 'PUT', url: '/api/v1/admin/flags/tryon', headers: auth(), payload: { enabled: false } });
     expect(flag.statusCode).toBe(200);
@@ -223,5 +313,6 @@ describe('paiements, crédits et administration', () => {
     const actions = (audit.json().audit as Array<{ action: string }>).map((a) => a.action);
     expect(actions).toContain('admin.credits.grant');
     expect(actions).toContain('admin.provider.update');
+    expect(actions).toContain('admin.tryon.routing');
   });
 });

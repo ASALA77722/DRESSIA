@@ -142,8 +142,13 @@ export default function TryOnResultScreen() {
         {job.steps.length ? (
           <View style={{ gap: 4, marginTop: 6 }}>
             {job.steps.map((step) => (
-              <Txt key={`${step.index}-${step.provider}`} variant="caption" color={step.status === 'failed' ? colors.danger : colors.textMuted}>
-                Étape {step.index + 1} · {step.provider} {step.model} · {step.status === 'failed' ? `échec${step.error ? ` (${step.error})` : ''}` : 'réussie'} · {Math.round(step.durationMs / 1000)} s
+              <Txt key={`${step.index}-${step.attempt ?? 0}-${step.provider}`} variant="caption" color={step.status === 'failed' ? colors.danger : colors.textMuted}>
+                Étape {step.index + 1}
+                {step.attempt ? ` (repli ${step.attempt})` : ''} · {step.provider} {step.model} ·{' '}
+                {step.status === 'failed' ? `échec${step.error ? ` (${step.error})` : ''}` : 'réussie'} · {Math.round(step.durationMs / 1000)} s ·{' '}
+                {step.costCertain === false
+                  ? `coût possible ${(step.costCents / 100).toFixed(3)} USD (non vérifié)`
+                  : `coût ${(step.costCents / 100).toFixed(3)} USD`}
               </Txt>
             ))}
           </View>

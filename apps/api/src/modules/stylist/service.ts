@@ -3,8 +3,10 @@ import type { AppContext } from '../../context';
 import { garments, stylistMessages, users, type StylistProposal } from '../../db/schema';
 import { ProviderError } from '../../lib/errors';
 import { generateOutfits, suggestShoesFor, type GarmentLite, type OutfitContext } from '../outfits/rules';
+import { roundCostCents } from '../tryon/providers/pricing';
 import type { LlmMessage } from '../tryon/providers/types';
 import { categoryBySlug, colorBySlug } from '../wardrobe/catalog';
+import { textCallCost } from './pricing';
 
 export type StylistEngine = 'llm' | 'rules' | 'unavailable';
 
@@ -249,7 +251,12 @@ export class StylistService {
           });
         }
       }
-      if (!reply || !proposals.length) return null;
+      // L'appel est journalisé avant le contrôle de la réponse : un appel qui a consommé des jetons doit
+      // rester tracé, même si sa réponse est inutilisable (vêtements inventés, JSON incomplet).
+      const cost = textCallCost(resolved.provider, result.model, result, {
+        cents: resolved.costPerGenerationCents,
+        basis: resolved.costBasis,
+      });
       await ctx.logAiUsage({
         userId,
         kind: 'stylist',
@@ -257,13 +264,19 @@ export class StylistService {
         model: result.model,
         status: 'succeeded',
         durationMs: Date.now() - started,
-        costCents: resolved.costPerGenerationCents,
+        costCents: roundCostCents(cost.usd * 100),
+        costCertain: cost.certain,
+        costBasis: cost.basis,
         currency: resolved.currency,
         tokensIn: result.tokensIn,
         tokensOut: result.tokensOut,
       });
+      if (!reply || !proposals.length) return null;
       return { text: reply, proposals, model: result.model };
     } catch (err) {
+      // Un appel interrompu (délai dépassé, coupure, erreur serveur) a pu être facturé sans que l'on
+      // puisse le vérifier ; une erreur de requête (401, 400…) n'a rien coûté.
+      const maybeBilled = err instanceof ProviderError ? err.retryable : true;
       await ctx.logAiUsage({
         userId,
         kind: 'stylist',
@@ -271,6 +284,9 @@ export class StylistService {
         model: String(resolved.config.model ?? ''),
         status: 'failed',
         durationMs: Date.now() - started,
+        costCents: 0,
+        costCertain: !maybeBilled,
+        costBasis: maybeBilled ? 'appel interrompu : coût inconnu' : 'aucun coût',
         currency: resolved.currency,
         errorCode: err instanceof ProviderError ? err.code : 'INTERNAL_ERROR',
       });

@@ -9,6 +9,7 @@ import Fastify, { type FastifyInstance } from 'fastify';
 import { ZodError } from 'zod';
 import type { AppContext } from './context';
 import { AppError, badRequest, ProviderError } from './lib/errors';
+import { redactText } from './lib/redact';
 import { registerAdminRoutes } from './modules/admin/routes';
 import { registerAuthRoutes } from './modules/auth/routes';
 import { registerBillingRoutes } from './modules/billing/routes';
@@ -114,7 +115,8 @@ export async function buildApp(ctx: AppContext): Promise<FastifyInstance> {
     } else if (err instanceof ProviderError) {
       status = err.retryable ? 503 : 502;
       code = err.code;
-      message = err.message;
+      // Un message de fournisseur peut citer une clé, un jeton ou une image : ils sont retirés.
+      message = redactText(err.message);
     } else if (err instanceof ZodError) {
       status = 400;
       code = 'VALIDATION_ERROR';
@@ -140,7 +142,12 @@ export async function buildApp(ctx: AppContext): Promise<FastifyInstance> {
     }
 
     if (status >= 500) {
-      req.log.error({ err, requestId }, 'erreur serveur');
+      // Seuls le nom, le message expurgé et la pile sont journalisés : jamais l'objet d'erreur complet.
+      const error = err instanceof Error ? err : new Error(String(err));
+      req.log.error(
+        { err: { name: error.name, message: redactText(error.message), stack: error.stack }, requestId },
+        'erreur serveur'
+      );
       await ctx.logError({
         level: 'error',
         code,

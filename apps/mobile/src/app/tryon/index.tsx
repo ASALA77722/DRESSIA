@@ -18,12 +18,16 @@ import { pickImage, uploadImage } from '@/utils/picker';
 interface TryOnStatus {
   enabled: boolean;
   available: boolean;
+  spendLocked: boolean;
+  routing: { multiGarment: string | null; fallbacks: string[] };
   providers: Array<{
     provider: string;
     label: string;
     ready: boolean;
     multiGarment: boolean;
+    supportedSlots: string[];
     costPerGenerationCents: number;
+    costBasis: string;
     currency: string;
     dataRetention: string | null;
     trainsOnData: boolean;
@@ -65,8 +69,14 @@ export default function TryOnScreen() {
   }, [photos.data, personFileId]);
 
   const available = status.data?.available === true;
-  const readyProvider = status.data?.providers.find((p) => p.ready);
+  const readyProviders = (status.data?.providers ?? []).filter((p) => p.ready);
   const usableGarments = (garments.data?.garments ?? []).filter((g) => g.signedUrl);
+  // Fournisseur qui traitera la sélection : celui de la politique pour plusieurs pièces, sinon le fournisseur par défaut.
+  const multiProvider = selected.length > 1 ? readyProviders.find((p) => p.provider === status.data?.routing.multiGarment) : undefined;
+  const readyProvider = multiProvider ?? readyProviders[0];
+  // Une tenue de plusieurs pièces = un appel par vêtement, sauf fournisseur multi-vêtements.
+  const calls = selected.length ? (readyProvider?.multiGarment ? 1 : selected.length) : 0;
+  const estimatedCents = calls * (readyProvider?.costPerGenerationCents ?? 0);
   const tile = (Math.min(width, 900) - SPACING.md * 2 - SPACING.sm * 2) / 3;
 
   async function addPhoto(source: 'library' | 'camera') {
@@ -148,8 +158,8 @@ export default function TryOnScreen() {
           <Txt variant="label">Fournisseur : {readyProvider?.label}</Txt>
           <Txt variant="caption" color={colors.textMuted}>
             {readyProvider && readyProvider.costPerGenerationCents > 0
-              ? `Coût estimé : ${(readyProvider.costPerGenerationCents / 100).toFixed(3)} ${readyProvider.currency} par génération.`
-              : 'Coût par génération non renseigné.'}
+              ? `Coût estimé : ${(readyProvider.costPerGenerationCents / 100).toFixed(3)} ${readyProvider.currency} par appel.`
+              : 'Coût par appel non renseigné.'}
             {readyProvider?.dataRetention ? ` Conservation : ${readyProvider.dataRetention}` : ''}
           </Txt>
           <Txt variant="caption" color={colors.textMuted}>
@@ -243,9 +253,17 @@ export default function TryOnScreen() {
               : `Quota mensuel épuisé : ${quota.data.credits.available} crédit${quota.data.credits.available > 1 ? 's' : ''} disponible${quota.data.credits.available > 1 ? 's' : ''}.`}
           </Txt>
         ) : null}
-        {selected.length > 1 ? (
+        {selected.length > 1 && readyProvider ? (
           <Txt variant="caption" color={colors.textMuted}>
-            Plusieurs vêtements peuvent nécessiter plusieurs générations successives ; le coût et les crédits dépendent du fournisseur.
+            {readyProvider.multiGarment
+              ? `Les ${selected.length} vêtements sont envoyés en un seul appel.`
+              : `Les ${selected.length} vêtements sont essayés l’un après l’autre : ${calls} appels.`}
+          </Txt>
+        ) : null}
+        {selected.length > 0 && readyProvider ? (
+          <Txt variant="caption" color={colors.textMuted}>
+            Coût estimé pour cette sélection : {(estimatedCents / 100).toFixed(3)} {readyProvider.currency}
+            {calls > 1 ? ` (${calls} × ${(readyProvider.costPerGenerationCents / 100).toFixed(3)})` : ''}.
           </Txt>
         ) : null}
         <Button

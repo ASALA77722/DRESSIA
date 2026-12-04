@@ -25,11 +25,21 @@ export interface TryOnRequest {
   garments: TryOnGarmentInput[];
 }
 
+/** Consommation réelle renvoyée par le fournisseur (crédits FASHN, jetons Gemini). */
+export interface TryOnUsage {
+  creditsUsed?: number;
+  tokensIn?: number;
+  tokensOut?: number;
+  thoughtsTokens?: number;
+  imageTokens?: number;
+}
+
 export interface TryOnResult {
   image: Buffer;
   mimeType: string;
   providerJobId?: string;
   model: string;
+  usage?: TryOnUsage;
 }
 
 export interface TryOnCapabilities {
@@ -41,11 +51,13 @@ export interface TryOnCapabilities {
 
 /**
  * Contrat commun à tous les fournisseurs d'essayage virtuel.
- * Pour changer de fournisseur, il suffit d'enregistrer une autre implémentation dans le registre.
+ * Pour changer de fournisseur, il suffit d'enregistrer une autre implémentation dans le catalogue.
  */
 export interface TryOnProvider {
   id: string;
   capabilities: TryOnCapabilities;
+  /** Capacités effectives selon la configuration (le modèle choisi peut changer les pièces acceptées). */
+  capabilitiesFor?(config: Record<string, unknown>): TryOnCapabilities;
   generate(req: TryOnRequest, ctx: ProviderContext): Promise<TryOnResult>;
 }
 
@@ -59,6 +71,10 @@ export interface LlmResult {
   model: string;
   tokensIn?: number;
   tokensOut?: number;
+  /** Jetons d'entrée servis par le cache du fournisseur (facturés au tarif « cache »). */
+  cachedTokensIn?: number;
+  /** Jetons de réflexion, facturés comme des jetons de sortie. */
+  reasoningTokens?: number;
 }
 
 export interface LlmProvider {

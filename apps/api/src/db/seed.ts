@@ -110,11 +110,15 @@ export async function seedDatabase(db: Db): Promise<void> {
       { key: 'credits_per_generation', value: 1 },
       { key: 'free_monthly_budget_cents', value: 5000 },
       { key: 'usd_to_eur', value: 0.92 },
+      // Verrou de dépense : tant qu'il vaut vrai, aucun appel n'est envoyé à un fournisseur d'essayage.
+      { key: 'tryon_spend_lock', value: true },
     ])
     .onConflictDoNothing();
 
-  // Fournisseurs d'essayage : désactivés tant qu'aucune clé n'est configurée.
-  // Coûts indicatifs relevés dans les documentations publiques (à revérifier avant tout engagement).
+  // Fournisseurs d'essayage : désactivés tant qu'aucune clé n'est configurée, et verrou de dépense actif.
+  // Les coûts ne sont pas saisis ici : ils sont calculés à partir des grilles tarifaires du catalogue
+  // (`modules/tryon/providers/pricing.ts`, relevés du 4 décembre 2026). `costPerGenerationCents` reste nul,
+  // sauf si l'administrateur force un coût différent.
   await db
     .insert(providerConfigs)
     .values([
@@ -122,57 +126,69 @@ export async function seedDatabase(db: Db): Promise<void> {
         kind: 'tryon',
         provider: 'fashn',
         isEnabled: false,
-        config: { model: 'tryon-v1.6', mode: 'balanced', outputFormat: 'jpeg' },
-        costPerGenerationCents: 8,
+        isDefault: true,
+        config: { model: 'tryon-v1.6', mode: 'balanced', moderationLevel: 'permissive', outputFormat: 'jpeg' },
+        costPerGenerationCents: null,
         currency: 'USD',
         dataRetention:
           'Entrées base64 supprimées après traitement ; sorties base64 disponibles 60 min ; journal des requêtes conservé (sans images).',
         trainsOnData: false,
-        notes: 'FASHN Try-On v1.6 : 1 crédit par image (≈ 0,075 $ à l’unité). Un vêtement par appel.',
+        notes: 'FASHN Try-On v1.6 (Stable) : 1 crédit par image, 0,075 USD à l’unité. Un vêtement par appel ; une tenue de N pièces coûte N crédits.',
       },
       {
         kind: 'tryon',
         provider: 'fashn-max',
         isEnabled: false,
-        config: { model: 'tryon-max', outputFormat: 'jpeg' },
-        costPerGenerationCents: 30,
+        config: { model: 'tryon-max', generationMode: 'balanced', resolution: '1k', outputFormat: 'jpeg' },
+        costPerGenerationCents: null,
         currency: 'USD',
         dataRetention: 'Identique à FASHN v1.6 (voir documentation FASHN).',
         trainsOnData: false,
-        notes: 'FASHN Try-On Max : 4 crédits par image (≈ 0,30 $). Prend en charge chaussures, chapeaux, sacs, bijoux.',
+        notes: 'FASHN Try-On Max (Preview) : 1 à 5 crédits selon le mode et la résolution (0,150 USD par défaut en 1K). Prend en charge chaussures, chapeaux, sacs, bijoux.',
       },
       {
         kind: 'tryon',
-        provider: 'vertex',
+        provider: 'gemini-vertex',
         isEnabled: false,
-        config: { model: 'virtual-try-on-001', location: 'us-central1', sampleCount: 1 },
-        costPerGenerationCents: 6,
+        config: { model: 'gemini-3.1-flash-image', location: 'eu', imageSize: '1K' },
+        costPerGenerationCents: null,
         currency: 'USD',
-        dataRetention: 'Données non utilisées pour l’entraînement ; région UE disponible ; filigrane SynthID.',
+        dataRetention: 'Compte Google Cloud payant : contenu non utilisé pour l’entraînement ; multi-région UE disponible ; filigrane SynthID.',
         trainsOnData: false,
-        notes: 'Google Vertex AI Virtual Try-On : 0,06 $ par image générée. Facturation uniquement si la requête réussit.',
-      },
-      {
-        kind: 'tryon',
-        provider: 'fal',
-        isEnabled: false,
-        config: { model: 'fal-ai/kling/v1-5/kolors-virtual-try-on-v1-5' },
-        costPerGenerationCents: 7,
-        currency: 'USD',
-        dataRetention: 'À vérifier dans les conditions fal.ai avant activation.',
-        trainsOnData: false,
-        notes: 'Kling Kolors Virtual Try-On v1.5 via fal.ai : ≈ 0,07 $ par image (768×1024).',
+        notes: 'Google Gemini sur Vertex AI : plusieurs vêtements en un seul appel. Modèles acceptés : gemini-3.1-flash-image (UE possible), gemini-nano-banana-2.1 et gemini-3-pro-image (global uniquement).',
       },
       {
         kind: 'tryon',
         provider: 'gemini',
         isEnabled: false,
-        config: { model: 'gemini-nano-banana-2.1', imageSize: '1K' },
-        costPerGenerationCents: 4,
+        config: { model: 'gemini-nano-banana-2.1', location: 'global', imageSize: '1K' },
+        costPerGenerationCents: null,
         currency: 'USD',
-        dataRetention: 'Palier payant requis : le contenu n’est pas utilisé pour améliorer les produits Google.',
+        dataRetention: 'Palier payant requis : le contenu n’est pas utilisé pour améliorer les produits Google. Emplacement global : pas de résidence garantie.',
         trainsOnData: false,
-        notes: 'Gemini Nano Banana 2.1 : ≈ 0,0336 $ par image 1K. Modèle d’édition généraliste : plusieurs vêtements en un appel.',
+        notes: 'API Gemini Developer (AI Studio) : plusieurs vêtements en un seul appel. Mêmes modèles que sur Vertex AI.',
+      },
+      {
+        kind: 'tryon',
+        provider: 'fal',
+        isEnabled: false,
+        config: { model: 'fal-ai/fashn/tryon/v1.6', priceUsd: 0.075 },
+        costPerGenerationCents: null,
+        currency: 'USD',
+        dataRetention: 'À vérifier dans les conditions fal.ai avant activation ; conservation des charges utiles désactivée (X-Fal-Store-IO: 0).',
+        trainsOnData: false,
+        notes: 'FASHN Try-On v1.6 via la file d’attente fal.ai : prix par image à confirmer sur la page du modèle.',
+      },
+      {
+        kind: 'tryon',
+        provider: 'vertex',
+        isEnabled: false,
+        config: { model: 'virtual-try-on-001', location: 'us-central1' },
+        costPerGenerationCents: null,
+        currency: 'USD',
+        dataRetention: 'Données non utilisées pour l’entraînement ; région UE disponible ; filigrane SynthID.',
+        trainsOnData: false,
+        notes: 'Ancien modèle Google Virtual Try-On : déprécié le 14 septembre 2026, retiré le 15 mars 2027. Ne peut plus être activé.',
       },
       {
         kind: 'llm',
@@ -183,7 +199,7 @@ export async function seedDatabase(db: Db): Promise<void> {
         currency: 'USD',
         dataRetention: 'Palier gratuit : le contenu peut être utilisé par Google pour améliorer ses produits.',
         trainsOnData: true,
-        notes: 'Palier gratuit sans carte bancaire (texte uniquement). À réserver aux métadonnées du dressing, jamais aux photos.',
+        notes: 'Gemini 4 Hydrogen (texte uniquement) : 1,50 USD par million de jetons en entrée, 7,50 USD en sortie en palier payant ; 0 en palier gratuit, où le contenu peut améliorer les produits Google. À réserver aux métadonnées du dressing, jamais aux photos.',
       },
       {
         kind: 'llm',

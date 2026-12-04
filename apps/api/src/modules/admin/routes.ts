@@ -19,13 +19,18 @@ import { encryptSecret } from '../../lib/crypto';
 import { badRequest, notFound } from '../../lib/errors';
 import { pagination, parse } from '../../lib/validation';
 import { authOf, type createAuthGuards } from '../../plugins/auth';
+import { tryOnEntry } from '../tryon/providers/catalog';
+import { roundCostCents } from '../tryon/providers/pricing';
+import { DEFAULT_ROUTING, parseRouting, ROUTING_SETTING_KEY, SPEND_LOCK_KEY } from '../tryon/routing';
+import { TryOnService } from '../tryon/service';
 
 const providerUpdateSchema = z.object({
   isEnabled: z.boolean().optional(),
   isDefault: z.boolean().optional(),
   config: z.record(z.string(), z.unknown()).optional(),
   secret: z.string().max(20_000).nullable().optional(),
-  costPerGenerationCents: z.number().int().min(0).max(1_000_000).optional(),
+  /** Coût forcé par appel (centimes USD) ; `null` revient à la grille tarifaire du catalogue. */
+  costPerGenerationCents: z.number().min(0).max(1_000_000).nullable().optional(),
   currency: z.string().length(3).optional(),
   dataRetention: z.string().max(2000).optional(),
   trainsOnData: z.boolean().optional(),
@@ -53,6 +58,11 @@ const grantSchema = z.object({
   idempotencyKey: z.uuid(),
 });
 
+const routingSchema = z.object({
+  multiGarment: z.string().min(1).max(40).nullable(),
+  fallbacks: z.array(z.string().min(1).max(40)).max(5),
+});
+
 const sourceUpdateSchema = z.object({
   isEnabled: z.boolean().optional(),
   marketplace: z.string().trim().max(20).optional(),
@@ -75,6 +85,7 @@ export function registerAdminRoutes(app: FastifyInstance, ctx: AppContext, guard
       creditStats,
       errorStats,
       providerRows,
+      tryonCosts,
     ] = await Promise.all([
       ctx.db
         .select({
@@ -101,7 +112,8 @@ export function registerAdminRoutes(app: FastifyInstance, ctx: AppContext, guard
           currency: aiUsageLogs.currency,
           calls: sql<number>`count(*)::int`,
           failures: sql<number>`count(*) filter (where ${aiUsageLogs.status} = 'failed')::int`,
-          costCents: sql<number>`coalesce(sum(${aiUsageLogs.costCents}), 0)::int`,
+          costCents: sql<number>`coalesce(sum(${aiUsageLogs.costCents}), 0)::float8`,
+          uncertainCostCents: sql<number>`coalesce(sum(${aiUsageLogs.costCents}) filter (where ${aiUsageLogs.costCertain} = false), 0)::float8`,
         })
         .from(aiUsageLogs)
         .groupBy(aiUsageLogs.kind, aiUsageLogs.provider, aiUsageLogs.currency),
@@ -128,9 +140,18 @@ export function registerAdminRoutes(app: FastifyInstance, ctx: AppContext, guard
         })
         .from(errorLogs),
       ctx.providers.list(),
+      ctx.db
+        .select({
+          estimated: sql<number>`coalesce(sum(${tryonJobs.estimatedCostCents}), 0)::float8`,
+          actual: sql<number>`coalesce(sum(${tryonJobs.actualCostCents}), 0)::float8`,
+          uncertain: sql<number>`coalesce(sum(${tryonJobs.uncertainCostCents}), 0)::float8`,
+        })
+        .from(tryonJobs),
     ]);
 
-    const aiCostEurCents = aiStats.reduce((acc, s) => acc + Math.round(s.costCents * (s.currency === 'USD' ? usdToEur : 1)), 0);
+    const aiCostEurCents =
+      Math.round(aiStats.reduce((acc, s) => acc + s.costCents * (s.currency === 'USD' ? usdToEur : 1), 0) * 100) / 100;
+    const spendLocked = await new TryOnService(ctx).spendLocked();
     const revenueCents = revenueStats.filter((r) => r.status === 'succeeded' && r.currency === 'EUR').reduce((acc, r) => acc + r.amountCents, 0);
     return {
       generatedAt: new Date().toISOString(),
@@ -139,12 +160,21 @@ export function registerAdminRoutes(app: FastifyInstance, ctx: AppContext, guard
       tryon: {
         byStatus: Object.fromEntries(jobStats.map((j) => [j.status, { jobs: j.jobs, generations: j.generations }])),
         generations: jobStats.reduce((acc, j) => acc + j.generations, 0),
+        spendLocked,
+        // Coûts en centimes USD : `actual` est vérifié (consommation renvoyée par le fournisseur ou tarif
+        // déterministe), `uncertain` est celui que le fournisseur a pu facturer sans que l'on puisse le vérifier.
+        cost: {
+          estimatedCents: tryonCosts[0]?.estimated ?? 0,
+          actualCents: tryonCosts[0]?.actual ?? 0,
+          uncertainCents: tryonCosts[0]?.uncertain ?? 0,
+          currency: 'USD',
+        },
       },
       ai: {
         byProvider: aiStats,
         estimatedCostEurCents: aiCostEurCents,
         usdToEur,
-        note: 'Coûts estimés à partir des tarifs configurés par fournisseur ; à rapprocher des factures réelles.',
+        note: 'Coûts calculés à partir de la consommation renvoyée par chaque fournisseur ; à rapprocher des factures réelles.',
       },
       revenue: {
         byStatus: revenueStats,
@@ -244,9 +274,6 @@ export function registerAdminRoutes(app: FastifyInstance, ctx: AppContext, guard
     const { userId: actorId } = authOf(req);
     const { kind, provider } = parse(z.object({ kind: z.enum(['tryon', 'llm']), provider: z.string().min(1).max(40) }), req.params);
     const body = parse(providerUpdateSchema, req.body);
-    if (body.trainsOnData === true && kind === 'tryon') {
-      throw badRequest('TRAINING_NOT_ALLOWED', 'Un fournisseur d’essayage ne peut pas être activé avec entraînement sur les photos des utilisateurs.');
-    }
     const summary = await ctx.providers.save(kind, provider, body, actorId);
     await ctx.audit({
       actorUserId: actorId,
@@ -257,6 +284,91 @@ export function registerAdminRoutes(app: FastifyInstance, ctx: AppContext, guard
       ip: req.ip,
     });
     return { provider: summary };
+  });
+
+  /** État du routage des essayages : verrou de dépense, fournisseur multi-vêtements, ordre de repli. */
+  app.get('/admin/tryon/routing', { preHandler: requireAdmin }, async () => {
+    const providers = await ctx.providers.list('tryon');
+    return {
+      spendLocked: await new TryOnService(ctx).spendLocked(),
+      routing: parseRouting(await ctx.settings.getValue(ROUTING_SETTING_KEY, DEFAULT_ROUTING)),
+      providers: providers.map((p) => {
+        const impl = ctx.providers.tryOn(p.provider);
+        const capabilities = impl ? (impl.capabilitiesFor?.(p.config) ?? impl.capabilities) : null;
+        return {
+          provider: p.provider,
+          label: p.label,
+          status: p.status,
+          ready: p.ready,
+          isDefault: p.isDefault,
+          multiGarment: capabilities?.multiGarment ?? false,
+          supportedSlots: capabilities?.supportedSlots ?? [],
+          supportsSeed: p.supportsSeed,
+          model: p.model,
+          costPerGenerationCents: p.costPerGenerationCents,
+          costBasis: p.costBasis,
+          currency: p.currency,
+        };
+      }),
+    };
+  });
+
+  /**
+   * Coût estimé d'un essayage pour un fournisseur donné : un appel par tenue (fournisseur multi-vêtements)
+   * ou un appel par vêtement. Le nombre d'images envoyées dépend du nombre de pièces.
+   */
+  app.get('/admin/tryon/estimate', { preHandler: requireAdmin }, async (req) => {
+    const query = parse(z.object({ provider: z.string().min(1).max(40), garments: z.coerce.number().int().min(1).max(4) }), req.query);
+    const resolved = (await ctx.providers.ready('tryon')).find((p) => p.provider === query.provider);
+    const impl = ctx.providers.tryOn(query.provider);
+    if (!resolved || !impl) throw notFound('PROVIDER_NOT_READY', `Le fournisseur « ${query.provider} » n’est pas opérationnel.`);
+    const capabilities = impl.capabilitiesFor?.(resolved.config) ?? impl.capabilities;
+    const calls = capabilities.multiGarment ? 1 : query.garments;
+    const cost = resolved.estimateCost(capabilities.multiGarment ? 1 + query.garments : 2);
+    return {
+      provider: query.provider,
+      garments: query.garments,
+      calls,
+      multiGarment: capabilities.multiGarment,
+      costCents: roundCostCents(cost.usd * 100 * calls),
+      basis: cost.basis,
+      currency: resolved.currency,
+    };
+  });
+
+  app.put('/admin/tryon/routing', { preHandler: requireAdmin }, async (req) => {
+    const { userId: actorId } = authOf(req);
+    const body = parse(routingSchema, req.body);
+    const check = (id: string): string | null => {
+      const entry = tryOnEntry(id);
+      if (!entry || entry.status !== 'active') return `Le fournisseur « ${id} » est inconnu ou retiré.`;
+      return null;
+    };
+    const problems = [body.multiGarment, ...body.fallbacks].filter((v): v is string => v !== null).map(check).filter((v): v is string => v !== null);
+    if (problems.length) throw badRequest('UNKNOWN_PROVIDER', problems[0]!);
+    if (body.multiGarment) {
+      const impl = ctx.providers.tryOn(body.multiGarment);
+      const capabilities = impl ? (impl.capabilitiesFor?.(tryOnEntry(body.multiGarment)!.defaultConfig) ?? impl.capabilities) : null;
+      if (!capabilities?.multiGarment) {
+        throw badRequest('NOT_MULTI_GARMENT', `Le fournisseur « ${body.multiGarment} » traite un vêtement par appel : il ne peut pas être le fournisseur multi-vêtements.`);
+      }
+    }
+    const routing = parseRouting({ multiGarment: body.multiGarment, fallbacks: body.fallbacks });
+    await ctx.settings.set(ROUTING_SETTING_KEY, routing);
+    await ctx.audit({ actorUserId: actorId, action: 'admin.tryon.routing', targetType: 'setting', targetId: ROUTING_SETTING_KEY, metadata: routing, ip: req.ip });
+    return { routing };
+  });
+
+  /**
+   * Verrou de dépense : `locked: true` interdit tout appel à un fournisseur d'essayage (valeur par défaut).
+   * Le déverrouillage est journalisé ; il ne dispense pas d'activer un fournisseur et de lui confier une clé.
+   */
+  app.put('/admin/tryon/spend-lock', { preHandler: requireAdmin }, async (req) => {
+    const { userId: actorId } = authOf(req);
+    const { locked } = parse(z.object({ locked: z.boolean() }), req.body);
+    await ctx.settings.set(SPEND_LOCK_KEY, locked);
+    await ctx.audit({ actorUserId: actorId, action: locked ? 'admin.tryon.spend_lock.on' : 'admin.tryon.spend_lock.off', targetType: 'setting', targetId: SPEND_LOCK_KEY, metadata: { locked }, ip: req.ip });
+    return { spendLocked: locked };
   });
 
   app.get('/admin/settings', { preHandler: requireAdmin }, async () => ({
@@ -353,6 +465,8 @@ export function registerAdminRoutes(app: FastifyInstance, ctx: AppContext, guard
         generations: tryonJobs.generations,
         estimatedCostCents: tryonJobs.estimatedCostCents,
         actualCostCents: tryonJobs.actualCostCents,
+        uncertainCostCents: tryonJobs.uncertainCostCents,
+        steps: tryonJobs.steps,
         creditsCharged: tryonJobs.creditsCharged,
         errorCode: tryonJobs.errorCode,
         createdAt: tryonJobs.createdAt,
