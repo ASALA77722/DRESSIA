@@ -1,0 +1,14 @@
+{
+  "functions": {
+    "apps/api/src/index.ts": {
+      "runtime": "nodejs20.x",
+      "memory": 1024,
+      "maxDuration": 300
+    }
+  },
+  "routes": [
+    { "src": "/api/(.*)", "dest": "/api/$1" },
+    { "src": "/(.*)", "dest": "/index.html", "status": 404 }
+  ],
+  "crons": []
+}

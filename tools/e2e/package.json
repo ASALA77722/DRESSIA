@@ -1,0 +1,17 @@
+{
+  "name": "@dressia/e2e",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Tests de bout en bout dans un navigateur sans affichage (application mobile Web).",
+  "type": "module",
+  "scripts": {
+    "parcours": "node parcours.mjs",
+    "fonctionnalites": "node fonctionnalites.mjs",
+    "essayage": "node essayage.mjs",
+    "relais": "node relais.mjs"
+  },
+  "dependencies": {
+    "@sparticuz/chromium": "^158.0.0",
+    "puppeteer-core": "^26.0.0"
+  }
+}

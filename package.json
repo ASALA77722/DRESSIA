@@ -1,0 +1,21 @@
+{
+  "name": "dressia",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Application mobile de mode assistée par IA : essayage virtuel, dressing numérique, styliste personnel, shopping intelligent.",
+  "workspaces": [
+    "apps/api",
+    "apps/mobile"
+  ],
+  "scripts": {
+    "dev:api": "npm run dev --workspace @dressia/api",
+    "dev:mobile": "npm run start --workspace @dressia/mobile",
+    "build": "npm run build --workspace @dressia/api && npm run export:web --workspace @dressia/mobile",
+    "start": "npm run start --workspace @dressia/api",
+    "test": "npm run test --workspace @dressia/api && npm run test --workspace @dressia/mobile",
+    "typecheck": "npm run typecheck --workspace @dressia/api && npm run typecheck --workspace @dressia/mobile"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

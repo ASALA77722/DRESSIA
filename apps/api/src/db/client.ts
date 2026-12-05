@@ -1,0 +1,61 @@
+import { existsSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { PGlite } from '@electric-sql/pglite';
+import { drizzle as drizzlePglite, type PgliteDatabase } from 'drizzle-orm/pglite';
+import { migrate as migratePglite } from 'drizzle-orm/pglite/migrator';
+import { drizzle as drizzlePg } from 'drizzle-orm/node-postgres';
+import { migrate as migratePg } from 'drizzle-orm/node-postgres/migrator';
+import pg from 'pg';
+import * as schema from './schema';
+
+/**
+ * Type unique exposé aux modules. En production, l'instance PostgreSQL (node-postgres)
+ * est castée vers ce type : les API utilisées (select/insert/update/transaction) sont identiques.
+ */
+export type Db = PgliteDatabase<typeof schema>;
+
+export interface DatabaseHandle {
+  db: Db;
+  driver: 'pglite' | 'postgres';
+  close: () => Promise<void>;
+}
+
+export async function createDatabase(opts: {
+  databaseUrl?: string;
+  pgliteDataDir: string;
+  inMemory?: boolean;
+}): Promise<DatabaseHandle> {
+  if (opts.databaseUrl) {
+    const pool = new pg.Pool({ connectionString: opts.databaseUrl, max: 10 });
+    const db = drizzlePg(pool, { schema }) as unknown as Db;
+    return { db, driver: 'postgres', close: () => pool.end() };
+  }
+  // Prototype : PostgreSQL embarqué (PGlite), sans serveur à installer. Même SQL qu'en production.
+  const client = opts.inMemory ? new PGlite() : new PGlite(opts.pgliteDataDir);
+  const db = drizzlePglite(client, { schema });
+  return { db, driver: 'pglite', close: () => client.close() };
+}
+
+export function resolveMigrationsFolder(): string {
+  const here = dirname(fileURLToPath(import.meta.url));
+  const candidates = [
+    resolve(here, 'migrations'),
+    resolve(here, '../src/db/migrations'),
+    resolve(process.cwd(), 'src/db/migrations'),
+    resolve(process.cwd(), 'apps/api/src/db/migrations'),
+  ];
+  for (const c of candidates) {
+    if (existsSync(c)) return c;
+  }
+  throw new Error('Dossier de migrations introuvable.');
+}
+
+export async function runMigrations(handle: DatabaseHandle): Promise<void> {
+  const migrationsFolder = resolveMigrationsFolder();
+  if (handle.driver === 'pglite') {
+    await migratePglite(handle.db, { migrationsFolder });
+  } else {
+    await migratePg(handle.db as never, { migrationsFolder });
+  }
+}

@@ -1,0 +1,305 @@
+import { useQueryClient } from '@tanstack/react-query';
+import { useLocalSearchParams, useRouter } from 'expo-router';
+import { Camera, Check, Plus, Trash2, WandSparkles } from 'lucide-react-native';
+import { useEffect, useState } from 'react';
+import { Pressable, ScrollView, useWindowDimensions, View } from 'react-native';
+import { apiRequest, errorMessage } from '@/api/client';
+import { formatDate, useApiQuery } from '@/api/hooks';
+import type { Credits, Garment, PersonPhoto, TryOnJob, TryOnStatus } from '@/api/types';
+import { RemoteImage } from '@/components/garment';
+import { useToast } from '@/components/toast';
+import { Banner, Button, Card, Chip, EmptyState, Loading, Row, Screen, SectionTitle, Txt } from '@/components/ui';
+import { useTheme } from '@/theme/ThemeProvider';
+import { RADIUS, SPACING } from '@/theme/tokens';
+import { confirmDialog } from '@/utils/dialog';
+import { JOB_STATUS_LABELS, launchBody, launchConfirmation } from '@/utils/tryon';
+import { pickImage, uploadImage } from '@/utils/picker';
+
+interface Quota {
+  plan: 'free' | 'premium';
+  limit: number;
+  used: number;
+  remaining: number;
+  credits: Credits;
+}
+
+export default function TryOnScreen() {
+  const { colors } = useTheme();
+  const router = useRouter();
+  const toast = useToast();
+  const queryClient = useQueryClient();
+  const params = useLocalSearchParams<{ garmentId?: string }>();
+  const { width } = useWindowDimensions();
+  const [personFileId, setPersonFileId] = useState<string | null>(null);
+  const [selected, setSelected] = useState<string[]>(params.garmentId ? [params.garmentId] : []);
+  const [launching, setLaunching] = useState(false);
+  const [uploading, setUploading] = useState(false);
+
+  const status = useApiQuery<TryOnStatus>(['tryon', 'status'], '/tryon/status');
+  const photos = useApiQuery<{ photos: PersonPhoto[] }>(['tryon', 'photos'], '/tryon/photos');
+  const garments = useApiQuery<{ garments: Garment[] }>(['garments'], '/wardrobe/garments');
+  const quota = useApiQuery<Quota>(['tryon', 'quota'], '/tryon/quota');
+  const jobs = useApiQuery<{ jobs: TryOnJob[] }>(['tryon', 'jobs'], '/tryon', {
+    refetchInterval: (query) => (query.state.data?.jobs.some((j) => j.status === 'queued' || j.status === 'processing') ? 4000 : false),
+  });
+
+  useEffect(() => {
+    const list = photos.data?.photos ?? [];
+    if (!personFileId && list.length) setPersonFileId((list.find((p) => p.isDefault) ?? list[0])!.fileId);
+  }, [photos.data, personFileId]);
+
+  const available = status.data?.available === true;
+  const readyProviders = (status.data?.providers ?? []).filter((p) => p.ready);
+  const usableGarments = (garments.data?.garments ?? []).filter((g) => g.signedUrl);
+  // Fournisseur qui traitera la sélection : celui de la politique pour plusieurs pièces, sinon le fournisseur par défaut.
+  const multiProvider = selected.length > 1 ? readyProviders.find((p) => p.provider === status.data?.routing.multiGarment) : undefined;
+  const readyProvider = multiProvider ?? readyProviders[0];
+  // Une tenue de plusieurs pièces = un appel par vêtement, sauf fournisseur multi-vêtements.
+  const calls = selected.length ? (readyProvider?.multiGarment ? 1 : selected.length) : 0;
+  const estimatedCents = calls * (readyProvider?.costPerGenerationCents ?? 0);
+  const tile = (Math.min(width, 900) - SPACING.md * 2 - SPACING.sm * 2) / 3;
+
+  async function addPhoto(source: 'library' | 'camera') {
+    try {
+      const asset = await pickImage(source);
+      if (!asset) return;
+      setUploading(true);
+      const file = await uploadImage('person', asset);
+      const res = await apiRequest<{ photo: PersonPhoto }>('/tryon/photos', { method: 'POST', body: { fileId: file.id, isDefault: true } });
+      setPersonFileId(res.photo.fileId);
+      void queryClient.invalidateQueries({ queryKey: ['tryon', 'photos'] });
+      toast.show('Photo ajoutée.', 'success');
+    } catch (err) {
+      toast.show(errorMessage(err), 'error');
+    } finally {
+      setUploading(false);
+    }
+  }
+
+  async function removePhoto(photo: PersonPhoto) {
+    if (!(await confirmDialog('Supprimer cette photo ?', 'La photo sera supprimée du serveur. Les essayages déjà réalisés ne seront pas supprimés.', 'Supprimer'))) return;
+    try {
+      await apiRequest(`/tryon/photos/${photo.id}`, { method: 'DELETE' });
+      if (personFileId === photo.fileId) setPersonFileId(null);
+      void queryClient.invalidateQueries({ queryKey: ['tryon', 'photos'] });
+      toast.show('Photo supprimée.', 'info');
+    } catch (err) {
+      toast.show(errorMessage(err), 'error');
+    }
+  }
+
+  function toggleGarment(id: string) {
+    setSelected((current) => {
+      if (current.includes(id)) return current.filter((x) => x !== id);
+      if (current.length >= 4) {
+        toast.show('Quatre vêtements maximum par essayage.', 'info');
+        return current;
+      }
+      return [...current, id];
+    });
+  }
+
+  async function launch() {
+    if (!personFileId) {
+      toast.show('Choisissez d’abord une photo de vous.', 'error');
+      return;
+    }
+    if (!selected.length) {
+      toast.show('Choisissez au moins un vêtement.', 'error');
+      return;
+    }
+    // Aucun envoi sans action explicite : la confirmation rappelle le fournisseur, le nombre d'appels et le coût.
+    const confirmation = launchConfirmation({
+      providerLabel: readyProvider?.label ?? 'le fournisseur d’essayage',
+      simulated: readyProvider?.simulated === true,
+      garmentCount: selected.length,
+      calls,
+      costPerGenerationCents: readyProvider?.costPerGenerationCents ?? 0,
+      currency: readyProvider?.currency ?? 'USD',
+      dataRetention: readyProvider?.dataRetention ?? null,
+      trainsOnData: readyProvider?.trainsOnData === true,
+    });
+    if (!(await confirmDialog(confirmation.title, confirmation.message, confirmation.confirmLabel, false))) return;
+    setLaunching(true);
+    try {
+      const res = await apiRequest<{ job: TryOnJob }>('/tryon', { method: 'POST', body: launchBody(personFileId, selected) });
+      void queryClient.invalidateQueries({ queryKey: ['tryon', 'jobs'] });
+      void queryClient.invalidateQueries({ queryKey: ['tryon', 'quota'] });
+      router.push({ pathname: '/tryon/[id]', params: { id: res.job.id } });
+    } catch (err) {
+      toast.show(errorMessage(err), 'error');
+    } finally {
+      setLaunching(false);
+    }
+  }
+
+  if (status.isLoading) return <Screen scroll={false}><Loading /></Screen>;
+
+  return (
+    <Screen>
+      <Txt variant="h1">Essayage virtuel</Txt>
+
+      {!available ? (
+        <Banner
+          tone="warning"
+          title={status.data?.spendCapReached ? 'Plafond de dépense atteint' : 'Essayage IA non disponible'}
+          message={status.data?.message ?? 'Aucun fournisseur de génération n’est configuré. Aucun résultat n’est simulé.'}
+        />
+      ) : status.data?.simulated ? (
+        <Banner
+          tone="info"
+          title="Mode essai simulé"
+          message="Aucun fournisseur externe n’est configuré : l’image est composée sur le serveur, sans envoi de vos photos ni coût. Le résultat porte la mention « ESSAI SIMULÉ »."
+        />
+      ) : (
+        <Card style={{ gap: 4 }}>
+          <Txt variant="label">Fournisseur : {readyProvider?.label}</Txt>
+          <Txt variant="caption" color={colors.textMuted}>
+            {readyProvider && readyProvider.costPerGenerationCents > 0
+              ? `Coût estimé : ${(readyProvider.costPerGenerationCents / 100).toFixed(3)} ${readyProvider.currency} par appel.`
+              : 'Coût par appel non renseigné.'}
+            {readyProvider?.dataRetention ? ` Conservation : ${readyProvider.dataRetention}` : ''}
+          </Txt>
+          <Txt variant="caption" color={colors.textMuted}>
+            {readyProvider?.trainsOnData ? 'Ce fournisseur peut entraîner ses modèles sur les images : désactivé par l’administrateur.' : 'Ce fournisseur n’entraîne pas ses modèles sur vos photos.'}
+          </Txt>
+        </Card>
+      )}
+
+      <SectionTitle>1. Votre photo</SectionTitle>
+      <Txt variant="body" color={colors.textMuted}>
+        Une photo de face, bien éclairée, sur fond simple. Elle reste privée : elle n’est jamais publiée.
+      </Txt>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: SPACING.sm }}>
+        {(photos.data?.photos ?? []).map((photo) => {
+          const active = personFileId === photo.fileId;
+          return (
+            <View key={photo.id} style={{ width: 120, gap: 6 }}>
+              <Pressable onPress={() => setPersonFileId(photo.fileId)} accessibilityRole="button" accessibilityState={{ selected: active }}>
+                <RemoteImage
+                  uri={photo.file.signedUrl}
+                  style={{ width: 120, height: 160, borderRadius: RADIUS.sm, borderWidth: active ? 3 : 1, borderColor: active ? colors.accent : colors.border }}
+                />
+              </Pressable>
+              <Row style={{ justifyContent: 'space-between' }}>
+                <Txt variant="caption" color={colors.textMuted}>{active ? 'Sélectionnée' : 'Choisir'}</Txt>
+                <Pressable accessibilityRole="button" accessibilityLabel="Supprimer la photo" onPress={() => void removePhoto(photo)}>
+                  <Trash2 size={16} color={colors.danger} />
+                </Pressable>
+              </Row>
+            </View>
+          );
+        })}
+        <Pressable
+          accessibilityRole="button"
+          onPress={() => void addPhoto('library')}
+          disabled={uploading}
+          style={{ width: 120, height: 160, borderRadius: RADIUS.sm, borderWidth: 1, borderStyle: 'dashed', borderColor: colors.border, alignItems: 'center', justifyContent: 'center', gap: 6 }}
+        >
+          {uploading ? <Loading label="Envoi…" /> : <Plus size={26} color={colors.textMuted} />}
+          <Txt variant="caption" color={colors.textMuted}>Galerie</Txt>
+        </Pressable>
+        <Pressable
+          accessibilityRole="button"
+          onPress={() => void addPhoto('camera')}
+          disabled={uploading}
+          style={{ width: 120, height: 160, borderRadius: RADIUS.sm, borderWidth: 1, borderStyle: 'dashed', borderColor: colors.border, alignItems: 'center', justifyContent: 'center', gap: 6 }}
+        >
+          <Camera size={26} color={colors.textMuted} />
+          <Txt variant="caption" color={colors.textMuted}>Appareil photo</Txt>
+        </Pressable>
+      </ScrollView>
+
+      <SectionTitle>2. Vêtements à essayer</SectionTitle>
+      {garments.isLoading ? (
+        <Loading />
+      ) : usableGarments.length ? (
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: SPACING.sm }}>
+          {usableGarments.map((g) => {
+            const active = selected.includes(g.id);
+            return (
+              <Pressable key={g.id} accessibilityRole="button" accessibilityState={{ selected: active }} onPress={() => toggleGarment(g.id)} style={{ width: tile }}>
+                <RemoteImage
+                  uri={g.signedUrl}
+                  style={{ width: tile, height: tile * 4 / 3, borderRadius: RADIUS.sm, borderWidth: active ? 3 : 1, borderColor: active ? colors.accent : colors.border }}
+                />
+                {active ? (
+                  <View style={{ position: 'absolute', top: 6, right: 6, width: 24, height: 24, borderRadius: 12, backgroundColor: colors.accent, alignItems: 'center', justifyContent: 'center' }}>
+                    <Check size={15} color={colors.onAccent} />
+                  </View>
+                ) : null}
+                <Txt variant="caption" numberOfLines={1} style={{ marginTop: 4 }}>{g.name}</Txt>
+              </Pressable>
+            );
+          })}
+        </View>
+      ) : (
+        <EmptyState
+          title="Aucun vêtement"
+          message="Ajoutez d’abord un vêtement à votre dressing."
+          actionLabel="Ajouter un vêtement"
+          onAction={() => router.push('/wardrobe/add')}
+        />
+      )}
+
+      <SectionTitle>3. Lancer</SectionTitle>
+      <Card style={{ gap: SPACING.sm }}>
+        {quota.data ? (
+          <Txt variant="body" color={colors.textMuted}>
+            {quota.data.remaining > 0
+              ? `${quota.data.remaining} essai${quota.data.remaining > 1 ? 's' : ''} inclus ce mois-ci (${quota.data.used}/${quota.data.limit} utilisés).`
+              : `Quota mensuel épuisé : ${quota.data.credits.available} crédit${quota.data.credits.available > 1 ? 's' : ''} disponible${quota.data.credits.available > 1 ? 's' : ''}.`}
+          </Txt>
+        ) : null}
+        {selected.length > 1 && readyProvider ? (
+          <Txt variant="caption" color={colors.textMuted}>
+            {readyProvider.multiGarment
+              ? `Les ${selected.length} vêtements sont envoyés en un seul appel.`
+              : `Les ${selected.length} vêtements sont essayés l’un après l’autre : ${calls} appels.`}
+          </Txt>
+        ) : null}
+        {selected.length > 0 && readyProvider ? (
+          <Txt variant="caption" color={colors.textMuted}>
+            Coût estimé pour cette sélection : {(estimatedCents / 100).toFixed(3)} {readyProvider.currency}
+            {calls > 1 ? ` (${calls} × ${(readyProvider.costPerGenerationCents / 100).toFixed(3)})` : ''}.
+          </Txt>
+        ) : null}
+        <Button
+          label="Lancer l’essayage"
+          onPress={() => void launch()}
+          loading={launching}
+          disabled={!available || !personFileId || !selected.length}
+          icon={<WandSparkles size={18} color={colors.onAccent} />}
+        />
+        <Txt variant="caption" color={colors.textMuted}>Aucun crédit n’est débité si la génération échoue.</Txt>
+      </Card>
+
+      <SectionTitle action={jobs.data?.jobs.some((j) => j.resultUrl) ? <Chip label="Comparer" onPress={() => router.push('/tryon/compare')} /> : undefined}>
+        Mes essayages
+      </SectionTitle>
+      {jobs.isLoading ? (
+        <Loading />
+      ) : jobs.data?.jobs.length ? (
+        jobs.data.jobs.map((job) => (
+          <Card key={job.id} onPress={() => router.push({ pathname: '/tryon/[id]', params: { id: job.id } })} style={{ gap: SPACING.sm }}>
+            <Row gap={SPACING.sm}>
+              <RemoteImage uri={job.resultUrl ?? job.personUrl} style={{ width: 56, height: 76, borderRadius: RADIUS.sm }} />
+              <View style={{ flex: 1, gap: 2 }}>
+                <Txt variant="title" numberOfLines={1}>{job.garments.map((g) => g.name).join(' + ')}</Txt>
+                <Txt variant="caption" color={job.status === 'failed' ? colors.danger : job.status === 'succeeded' ? colors.success : colors.textMuted}>
+                  {JOB_STATUS_LABELS[job.status]}
+                  {job.simulated ? ' · simulé' : ''}
+                </Txt>
+                <Txt variant="caption" color={colors.textMuted}>{formatDate(job.createdAt)}</Txt>
+              </View>
+            </Row>
+          </Card>
+        ))
+      ) : (
+        <Card>
+          <Txt variant="body" color={colors.textMuted}>Vos essayages apparaîtront ici.</Txt>
+        </Card>
+      )}
+    </Screen>
+  );
+}
