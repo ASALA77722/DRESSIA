@@ -1,0 +1,71 @@
+{
+  "version": 1,
+  "seed": 42,
+  "note": "Jeu d'essai fixe pour comparer la qualité et la fidélité des fournisseurs d'essayage. Les vêtements proviennent d'un jeu de données CC0 ; les photos de personne sont des images de synthèse (aucune personne réelle).",
+  "persons": [
+    {
+      "id": "personne-1",
+      "file": "persons/personne-1.jpg",
+      "description": "Femme, cheveux bruns mi-longs, peau claire, t-shirt blanc et pantalon gris.",
+      "source": "Image de synthèse générée le 4 décembre 2026 avec l'outil d'image de l'assistant (aucune personne réelle)."
+    },
+    {
+      "id": "personne-2",
+      "file": "persons/personne-2.jpg",
+      "description": "Homme, cheveux noirs courts, barbe courte, peau foncée, t-shirt blanc et pantalon gris.",
+      "source": "Image de synthèse générée le 4 décembre 2026 avec l'outil d'image de l'assistant (aucune personne réelle)."
+    },
+    {
+      "id": "personne-3",
+      "file": "persons/personne-3.jpg",
+      "description": "Femme, cheveux noirs longs, traits est-asiatiques, t-shirt blanc et pantalon gris.",
+      "source": "Image de synthèse générée le 4 décembre 2026 avec l'outil d'image de l'assistant (aucune personne réelle)."
+    },
+    {
+      "id": "personne-4",
+      "file": "persons/personne-4.jpg",
+      "description": "Homme d'une cinquantaine d'années, cheveux gris, lunettes, carrure forte, t-shirt blanc et pantalon gris.",
+      "source": "Image de synthèse générée le 4 décembre 2026 avec l'outil d'image de l'assistant (aucune personne réelle)."
+    },
+    {
+      "id": "personne-5",
+      "file": "persons/personne-5.jpg",
+      "description": "Femme, cheveux bouclés, rondeurs, peau brun moyen, t-shirt blanc et pantalon gris.",
+      "source": "Image de synthèse générée le 4 décembre 2026 avec l'outil d'image de l'assistant (aucune personne réelle)."
+    }
+  ],
+  "garments": [
+    { "id": "tshirt-bordeaux", "file": "garments/tshirt-bordeaux.jpg", "name": "T-shirt bordeaux", "category": "t-shirts", "color": "bordeaux", "sourceId": "ea7b6656-3f84-4eb3-9099-23e623fc1018" },
+    { "id": "tshirt-bleu-texte", "file": "garments/tshirt-bleu-texte.jpg", "name": "T-shirt bleu avec texte", "category": "t-shirts", "color": "bleu", "sourceId": "534cb9e4-658e-48a9-a9d9-365149ee52e8" },
+    { "id": "chemise-blanche", "file": "garments/chemise-blanche.jpg", "name": "Chemise blanche", "category": "chemises", "color": "blanc", "sourceId": "09f4ffb6-ed86-42b6-ac23-6f8f2359460f" },
+    { "id": "chemise-ecossaise", "file": "garments/chemise-ecossaise.jpg", "name": "Chemise à carreaux rouges et verts", "category": "chemises", "color": "multicolore", "sourceId": "bc492f26-f7d2-4065-92fb-65b6df7b4ea5" },
+    { "id": "pull-violet", "file": "garments/pull-violet.jpg", "name": "Pull violet", "category": "pulls", "color": "violet", "sourceId": "e85b5945-e8d0-4049-84b4-22ff5907ec8e" },
+    { "id": "jean-bleu", "file": "garments/jean-bleu.jpg", "name": "Jean bleu délavé", "category": "jeans", "color": "bleu", "sourceId": "97074b7f-706a-4c17-b875-bd9baa5bed0e" },
+    { "id": "pantalon-marron", "file": "garments/pantalon-marron.jpg", "name": "Pantalon brun à motifs", "category": "pantalons", "color": "brun", "sourceId": "9a858530-6e0d-4bf0-8900-42055c64ddaf" },
+    { "id": "short-ecossais", "file": "garments/short-ecossais.jpg", "name": "Short vert à carreaux", "category": "shorts", "color": "vert-fonce", "sourceId": "5dc34a85-d7f8-45bc-b922-2eae1a704f4b" },
+    { "id": "robe-marine", "file": "garments/robe-marine.jpg", "name": "Robe bleu marine", "category": "robes", "color": "bleu-marine", "sourceId": "e6a8b33f-279c-4072-8dba-229d94205e55" },
+    { "id": "robe-fleurie", "file": "garments/robe-fleurie.jpg", "name": "Robe noire à fleurs", "category": "robes", "color": "multicolore", "sourceId": "334bc6ef-fc89-4226-90f3-dd63645ec845" },
+    { "id": "baskets-noires", "file": "garments/baskets-noires.jpg", "name": "Baskets noires", "category": "chaussures", "color": "noir", "sourceId": "bf78527f-0734-44fd-a968-f6c32c12d61e" },
+    { "id": "veste-olive", "file": "garments/veste-olive.jpg", "name": "Veste kaki", "category": "vestes", "color": "kaki", "sourceId": "ff231d91-0ff6-4485-98e7-a05c26f09fec" }
+  ],
+  "garmentSource": {
+    "name": "Clothing Dataset",
+    "url": "https://github.com/alexeygrigorev/clothing-dataset",
+    "license": "CC0-1.0",
+    "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "checkedAt": "2026-12-04",
+    "note": "Licence vérifiée via l'API GitHub (api.github.com/repos/alexeygrigorev/clothing-dataset → license.spdx_id = CC0-1.0). Images redimensionnées à 600 px au plus et réencodées en JPEG, sans métadonnées."
+  },
+  "cases": [
+    { "id": "haut-simple", "person": "personne-1", "garments": ["tshirt-bordeaux"], "verifie": "Couleur et coupe d'un haut uni." },
+    { "id": "bas-simple", "person": "personne-2", "garments": ["jean-bleu"], "verifie": "Délavage et forme d'un jean." },
+    { "id": "robe-simple", "person": "personne-3", "garments": ["robe-marine"], "verifie": "Longueur et tombé d'une robe." },
+    { "id": "haut-texte", "person": "personne-4", "garments": ["tshirt-bleu-texte"], "verifie": "Lisibilité du texte imprimé (les modèles d'image déforment souvent les lettres)." },
+    { "id": "chemise-motifs", "person": "personne-5", "garments": ["chemise-ecossaise"], "verifie": "Fidélité d'un motif à carreaux." },
+    { "id": "haut-bas", "person": "personne-1", "garments": ["pull-violet", "pantalon-marron"], "verifie": "Deux pièces : superposition et cohérence de la silhouette." },
+    { "id": "haut-bas-chaussures", "person": "personne-2", "garments": ["tshirt-bordeaux", "short-ecossais", "baskets-noires"], "verifie": "Trois pièces, dont des chaussures (FASHN v1.6 ne les prend pas en charge)." },
+    { "id": "veste", "person": "personne-3", "garments": ["veste-olive"], "verifie": "Veste portée ouverte sur le t-shirt d'origine." },
+    { "id": "robe-motifs", "person": "personne-4", "garments": ["robe-fleurie"], "verifie": "Fidélité d'un motif floral dense." },
+    { "id": "tenue-complete", "person": "personne-5", "garments": ["chemise-blanche", "jean-bleu", "baskets-noires"], "verifie": "Tenue complète de trois pièces." }
+  ]
+}

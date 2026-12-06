@@ -1,0 +1,48 @@
+{
+  "version": "7",
+  "dialect": "postgresql",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "7",
+      "when": 1796383254678,
+      "tag": "0000_careless_cobalt_man",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1796391093883,
+      "tag": "0001_petite_wasp",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796393064826,
+      "tag": "0002_orange_mauler",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1796405716127,
+      "tag": "0003_shopping_sources_kind_name_unique",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796408288479,
+      "tag": "0004_tryon_deleted_at_person_set_null",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1796412000000,
+      "tag": "0005_invitation_codes",
+      "breakpoints": true
+    }
+  ]
+}
