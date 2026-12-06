@@ -11,9 +11,11 @@ const envSchema = z.object({
   PGLITE_DATA_DIR: z.string().default('./data/pglite'),
   JWT_SECRET: z.string().min(32).optional(),
   APP_ENCRYPTION_KEY: z.string().min(32).optional(),
-  // Seul le stockage local est implémenté ; un stockage objet (S3) est prévu pour la production.
-  STORAGE_DRIVER: z.enum(['local']).default('local'),
+  STORAGE_DRIVER: z.enum(['local', 'supabase']).default('local'),
   STORAGE_DIR: z.string().default('./data/uploads'),
+  SUPABASE_URL: z.string().optional(),
+  SUPABASE_SERVICE_ROLE_KEY: z.string().optional(),
+  SUPABASE_STORAGE_BUCKET: z.string().min(1).default('dressia-uploads'),
   CORS_ORIGINS: z
     .string()
     .default('http://localhost:8081,http://localhost:19006,http://localhost:4000,http://127.0.0.1:8081'),
@@ -58,8 +60,9 @@ export interface AppConfig {
   jwtSecret: string;
   encryptionKey: Buffer;
   scryptCost: number;
-  storageDriver: 'local';
+  storageDriver: 'local' | 'supabase';
   storageDir: string;
+  supabaseBucket: string;
   corsOrigins: string[];
   webDist?: string;
   publicBaseUrl: string;
@@ -146,6 +149,10 @@ export function loadConfig(overrides: Partial<AppConfig> = {}, rawEnv: NodeJS.Pr
     throw new Error('APP_ENCRYPTION_KEY doit être une clé hexadécimale de 32 octets (64 caractères).');
   }
 
+  if (env.STORAGE_DRIVER === 'supabase' && (!env.SUPABASE_URL || !env.SUPABASE_SERVICE_ROLE_KEY)) {
+    throw new Error('SUPABASE_URL et SUPABASE_SERVICE_ROLE_KEY sont requis lorsque STORAGE_DRIVER=supabase.');
+  }
+
   const config: AppConfig = {
     env: env.NODE_ENV,
     isProduction,
@@ -158,6 +165,7 @@ export function loadConfig(overrides: Partial<AppConfig> = {}, rawEnv: NodeJS.Pr
     scryptCost: env.NODE_ENV === 'test' ? 4096 : 32768,
     storageDriver: env.STORAGE_DRIVER,
     storageDir: resolve(env.STORAGE_DIR),
+    supabaseBucket: env.SUPABASE_STORAGE_BUCKET,
     corsOrigins: env.CORS_ORIGINS.split(',').map((s) => s.trim()).filter(Boolean),
     webDist: env.WEB_DIST ? resolve(env.WEB_DIST) : undefined,
     publicBaseUrl: env.PUBLIC_BASE_URL.replace(/\/$/, ''),

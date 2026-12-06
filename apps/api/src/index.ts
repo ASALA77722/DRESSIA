@@ -1,19 +1,27 @@
 import 'dotenv/config';
-import { dirname, resolve } from 'node:path';
+import { existsSync } from 'node:fs';
+import type { IncomingMessage, ServerResponse } from 'node:http';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { AppConfig } from './config';
 import { loadConfig } from './config';
 import { createContext } from './context';
 import { createDatabase } from './db/client';
 import { ConsoleMailer, SmtpMailer } from './lib/mailer';
-import { LocalStorage } from './modules/files/storage';
+import { LocalStorage, SupabaseStorage } from './modules/files/storage';
 import { GarmentClassifier } from './modules/wardrobe/classifier';
 import { buildApp } from './app';
 
 function resolveModelsDir(): string {
   const here = dirname(fileURLToPath(import.meta.url));
-  const candidates = [resolve(here, '../models'), resolve(here, '../../models'), resolve(process.cwd(), 'models')];
-  return candidates.find((c) => process.env.MODELS_DIR === c) ?? candidates[0]!;
+  const candidates = [
+    ...(process.env.MODELS_DIR ? [resolve(process.env.MODELS_DIR)] : []),
+    resolve(here, '../models'),
+    resolve(here, '../../models'),
+    resolve(process.cwd(), 'models'),
+    resolve(process.cwd(), 'apps/api/models'),
+  ];
+  return candidates.find((c) => existsSync(join(c, 'garment_classifier.onnx'))) ?? candidates[0]!;
 }
 
 /**
@@ -24,11 +32,12 @@ async function createRuntime(): Promise<{ config: AppConfig; ctx: Awaited<Return
   const config = loadConfig();
   const handle = await createDatabase({ databaseUrl: config.databaseUrl, pgliteDataDir: config.pgliteDataDir });
 
-  const storage = new LocalStorage(config.storageDir);
+  const storage =
+    config.storageDriver === 'supabase' ? new SupabaseStorage(config.supabaseBucket) : new LocalStorage(config.storageDir);
   const mailer = config.secrets.smtpUrl
     ? new SmtpMailer(config.secrets.smtpUrl, `${config.brandName} <no-reply@${new URL(config.publicBaseUrl).hostname}>`)
     : new ConsoleMailer();
-  const classifier = await GarmentClassifier.tryLoad(process.env.MODELS_DIR ? resolve(process.env.MODELS_DIR) : resolveModelsDir());
+  const classifier = await GarmentClassifier.tryLoad(resolveModelsDir());
 
   const ctx = createContext({ config, db: handle.db, storage, mailer, classifier });
   await ctx.settings.load();
@@ -60,42 +69,30 @@ async function main(): Promise<void> {
   process.on('SIGTERM', shutdown);
 }
 
-/** Point d'entrée serverless (Vercel) : aucun démarrage de serveur, le handler est appelé par la plateforme. */
+/** Point d'entrée serverless (Vercel) : aucun démarrage de serveur, le handler relaye la requête HTTP à Fastify. */
 let serverlessApp: Awaited<ReturnType<typeof buildApp>> | null = null;
 let serverlessReady: Promise<void> | null = null;
 
-export default async (req: Request): Promise<Response> => {
+async function getServerlessApp(): Promise<Awaited<ReturnType<typeof buildApp>>> {
   if (!serverlessReady) {
     serverlessReady = (async () => {
       const { ctx } = await createRuntime();
       serverlessApp = await buildApp(ctx);
-    })();
+      await serverlessApp.ready();
+    })().catch((err) => {
+      serverlessReady = null;
+      throw err;
+    });
   }
   await serverlessReady;
   if (!serverlessApp) throw new Error('Application serverless non initialisée.');
+  return serverlessApp;
+}
 
-  // Fastify ne gère pas nativement Request/Response : on adapte vers son inject interface.
-  const url = new URL(req.url);
-  const headers: Record<string, string> = {};
-  req.headers.forEach((value, key) => {
-    headers[key] = value;
-  });
-  const body = req.body ? await req.arrayBuffer() : undefined;
-
-  const resp = await serverlessApp.inject({
-    method: req.method as any,
-    url: url.pathname + url.search,
-    headers,
-    payload: body ? Buffer.from(body) : undefined,
-  });
-
-  const responseHeaders: Record<string, string> = {};
-  const rawHeaders = resp.headers as Record<string, string | string[] | undefined>;
-  for (const [key, value] of Object.entries(rawHeaders)) {
-    if (value !== undefined) responseHeaders[key] = Array.isArray(value) ? value.join(', ') : value;
-  }
-  return new Response(resp.body, { status: resp.statusCode, headers: responseHeaders });
-};
+export default async function handler(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  const app = await getServerlessApp();
+  app.server.emit('request', req, res);
+}
 
 if (process.env.VERCEL !== '1') {
   main().catch((err) => {

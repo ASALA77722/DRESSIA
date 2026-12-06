@@ -17,9 +17,11 @@ Lien public : https://dressia-peach.vercel.app (actuellement en 404 en attendant
    - **Région** : `Paris (eu-west-3)` ou `Francfort (eu-central-1)`
    - **Mot de passe base de données** : notez-le, vous en aurez besoin
 3. Attendez que le projet soit prêt (quelques minutes).
-4. Dans **Settings > Database**, récupérez :
-   - **Connection string** (URI) : `postgresql://postgres:<password>@db.<ref>.supabase.co:5432/postgres`
+4. Dans **Se connecter > Connection string** (ou **Settings > Database**), récupérez :
+   - L'URI du **Transaction pooler** (port `6543`, compatible IPv4 pour Vercel) : `postgresql://postgres.<ref>:<password>@aws-0-eu-west-3.pooler.supabase.com:6543/postgres`
    - Cela sera votre `DATABASE_URL`
+5. Dans **Storage**, créez un seau (**Bucket**) **privé** (Public bucket décoché) nommé `dressia-uploads`.
+6. Dans **Settings > API**, notez `Project URL` (`SUPABASE_URL`) et la clé `service_role` (`SUPABASE_SERVICE_ROLE_KEY`, à garder strictement côté serveur dans Vercel).
 
 ---
 
@@ -52,7 +54,7 @@ Dans le tableau de bord Vercel, allez sur votre projet `dressia-peach` > **Setti
 | Variable | Valeur | Exemple |
 |----------|--------|---------|
 | `NODE_ENV` | `production` | `production` |
-| `DATABASE_URL` | Connection string Supabase | `postgresql://postgres:xxx@db.xxx.supabase.co:5432/postgres` |
+| `DATABASE_URL` | URI **Transaction pooler** Supabase (port `6543`) | `postgresql://postgres.<ref>:xxx@aws-0-eu-west-3.pooler.supabase.com:6543/postgres` |
 | `JWT_SECRET` | 32+ caractères aléatoires | `a1b2c3d4e5f6...` (générez avec `openssl rand -hex 32`) |
 | `APP_ENCRYPTION_KEY` | 64 caractères hexadécimaux | `a1b2c3d4...` (générez avec `openssl rand -hex 32`) |
 | `PUBLIC_BASE_URL` | URL de votre projet | `https://dressia-peach.vercel.app` |
@@ -62,7 +64,10 @@ Dans le tableau de bord Vercel, allez sur votre projet `dressia-peach` > **Setti
 | `TRYON_FAKE_PROVIDER` | `1` (pour mode simulation) | `1` |
 | `SIMULATED_TRYON` | `1` (pour mode simulation en production) | `1` |
 | `SMTP_URL` | (optionnel) Pour les e-mails réels | Laissez vide pour journalisation console uniquement |
-| `STORAGE_DRIVER` | `local` (ou `supabase` si configuré) | `local` |
+| `STORAGE_DRIVER` | `supabase` (recommandé sur Vercel) | `supabase` |
+| `SUPABASE_URL` | URL du projet Supabase | `https://<ref>.supabase.co` |
+| `SUPABASE_SERVICE_ROLE_KEY` | Clé `service_role` Supabase (secrète) | `eyJ...` |
+| `SUPABASE_STORAGE_BUCKET` | Nom du seau privé Supabase | `dressia-uploads` |
 
 ### Générer les secrets (exécutez dans votre terminal)
 

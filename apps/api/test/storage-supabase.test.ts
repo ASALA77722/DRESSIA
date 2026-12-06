@@ -18,6 +18,7 @@ vi.mock('@supabase/supabase-js', () => ({
 }));
 
 import { SupabaseStorage } from '../src/modules/files/storage';
+import { loadConfig } from '../src/config';
 
 function envVar(name: string, value: string | undefined): void {
   if (value === undefined) delete process.env[name];
@@ -143,5 +144,26 @@ describe('SupabaseStorage', () => {
     // Le client est initialisé par la première opération et réutilisé.
     expect(uploadMock).toHaveBeenCalledTimes(1);
     expect(downloadMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('loadConfig refuse STORAGE_DRIVER=supabase sans SUPABASE_URL ni SUPABASE_SERVICE_ROLE_KEY', () => {
+    expect(() =>
+      loadConfig({}, { NODE_ENV: 'test', STORAGE_DRIVER: 'supabase' })
+    ).toThrow(/SUPABASE_URL et SUPABASE_SERVICE_ROLE_KEY sont requis/);
+  });
+
+  it('loadConfig accepte STORAGE_DRIVER=supabase avec les clés requises', () => {
+    const cfg = loadConfig(
+      {},
+      {
+        NODE_ENV: 'test',
+        STORAGE_DRIVER: 'supabase',
+        SUPABASE_URL: 'https://example.supabase.co',
+        SUPABASE_SERVICE_ROLE_KEY: 'service-role-key',
+        SUPABASE_STORAGE_BUCKET: 'mon-seau',
+      }
+    );
+    expect(cfg.storageDriver).toBe('supabase');
+    expect(cfg.supabaseBucket).toBe('mon-seau');
   });
 });

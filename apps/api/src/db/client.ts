@@ -27,7 +27,13 @@ export async function createDatabase(opts: {
   inMemory?: boolean;
 }): Promise<DatabaseHandle> {
   if (opts.databaseUrl) {
-    const pool = new pg.Pool({ connectionString: opts.databaseUrl, max: 10 });
+    const isSupabaseOrSsl =
+      /supabase\.(co|com)/i.test(opts.databaseUrl) || /[?&]sslmode=(require|verify-ca|verify-full)/i.test(opts.databaseUrl);
+    const pool = new pg.Pool({
+      connectionString: opts.databaseUrl,
+      max: process.env.VERCEL === '1' ? 3 : 10,
+      ...(isSupabaseOrSsl ? { ssl: { rejectUnauthorized: false } } : {}),
+    });
     const db = drizzlePg(pool, { schema }) as unknown as Db;
     return { db, driver: 'postgres', close: () => pool.end() };
   }
