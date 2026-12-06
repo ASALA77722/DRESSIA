@@ -16,7 +16,8 @@ export function redactText(input: string, extraSecrets: Array<string | undefined
   }
   // Photos envoyées en base64 (une erreur fournisseur peut citer l'URL qu'elle n'a pas pu lire).
   out = out.replace(/data:[a-z0-9.+/-]+;base64,[A-Za-z0-9+/=]+/gi, 'data:<image>;base64,***');
-  // En-têtes d'authentification et paramètres d'URL.
+  // En-têtes d'authentification, chaînes de connexion et paramètres d'URL.
+  out = out.replace(/(postgres(?:ql)?:\/\/[^:\s/]+:)[^@\s]+(@)/gi, '$1***$2');
   out = out.replace(/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,}/gi, '$1 ***');
   out = out.replace(/\b(x-goog-api-key|api[_-]?key|access[_-]?token|refresh[_-]?token|token|secret|key)=([^\s&"'<>]{8,})/gi, '$1=***');
   // Clé privée d'un compte de service Google.

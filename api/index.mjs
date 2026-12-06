@@ -14,7 +14,13 @@ export default async function (req, res) {
     await handler(req, res);
   } catch (err) {
     const safeDetail = err instanceof Error ? redactText(err.message) : 'Erreur inconnue';
-    console.error('[vercel-api] Erreur fatale :', err instanceof Error ? err.name : 'Error', safeDetail);
+    const rawCause = err instanceof Error ? err.cause : undefined;
+    const causeMsg = rawCause instanceof Error ? ` | cause=${redactText(rawCause.message)}` : '';
+    const causeCode =
+      rawCause && typeof rawCause === 'object' && 'code' in rawCause && rawCause.code
+        ? ` [${String(rawCause.code)}]`
+        : '';
+    console.error('[vercel-api] Erreur fatale :', err instanceof Error ? err.name : 'Error', safeDetail + causeCode + causeMsg);
     if (!res.headersSent) {
       res.statusCode = 500;
       res.setHeader('Content-Type', 'application/json; charset=utf-8');

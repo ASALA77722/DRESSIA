@@ -27,8 +27,18 @@ export async function createDatabase(opts: {
   if (opts.databaseUrl) {
     const isSupabaseOrSsl =
       /supabase\.(co|com)/i.test(opts.databaseUrl) || /[?&]sslmode=(require|verify-ca|verify-full)/i.test(opts.databaseUrl);
+    let connectionString = opts.databaseUrl;
+    if (isSupabaseOrSsl) {
+      try {
+        const parsed = new URL(opts.databaseUrl);
+        parsed.searchParams.delete('sslmode');
+        connectionString = parsed.toString();
+      } catch {
+        // conserver la chaîne brute si l'URL n'est pas analysable par URL()
+      }
+    }
     const pool = new pg.Pool({
-      connectionString: opts.databaseUrl,
+      connectionString,
       max: process.env.VERCEL === '1' ? 3 : 10,
       ...(isSupabaseOrSsl ? { ssl: { rejectUnauthorized: false } } : {}),
     });
