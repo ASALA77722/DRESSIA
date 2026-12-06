@@ -99,6 +99,8 @@ async function getServerlessApp(): Promise<Awaited<ReturnType<typeof buildApp>>>
   return serverlessApp;
 }
 
+export { redactText } from './lib/redact';
+
 export default async function handler(req: IncomingMessage, res: ServerResponse): Promise<void> {
   const app = await getServerlessApp();
   app.server.emit('request', req, res);

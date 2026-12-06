@@ -3,7 +3,7 @@
   "buildCommand": "npm run build",
   "outputDirectory": "apps/mobile/dist",
   "functions": {
-    "api/index.ts": {
+    "api/index.js": {
       "memory": 1024,
       "maxDuration": 60,
       "includeFiles": "apps/api/models/**"
