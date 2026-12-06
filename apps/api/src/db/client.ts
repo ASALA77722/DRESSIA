@@ -1,9 +1,7 @@
 import { existsSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { PGlite } from '@electric-sql/pglite';
-import { drizzle as drizzlePglite, type PgliteDatabase } from 'drizzle-orm/pglite';
-import { migrate as migratePglite } from 'drizzle-orm/pglite/migrator';
+import type { PgliteDatabase } from 'drizzle-orm/pglite';
 import { drizzle as drizzlePg } from 'drizzle-orm/node-postgres';
 import { migrate as migratePg } from 'drizzle-orm/node-postgres/migrator';
 import pg from 'pg';
@@ -37,14 +35,28 @@ export async function createDatabase(opts: {
     const db = drizzlePg(pool, { schema }) as unknown as Db;
     return { db, driver: 'postgres', close: () => pool.end() };
   }
-  // Prototype : PostgreSQL embarqué (PGlite), sans serveur à installer. Même SQL qu'en production.
+  // Prototype : PostgreSQL embarqué (PGlite), chargé dynamiquement pour ne pas alourdir le bundle serverless.
+  const [{ PGlite }, { drizzle: drizzlePglite }] = await Promise.all([
+    import('@electric-sql/pglite'),
+    import('drizzle-orm/pglite'),
+  ]);
   const client = opts.inMemory ? new PGlite() : new PGlite(opts.pgliteDataDir);
   const db = drizzlePglite(client, { schema });
   return { db, driver: 'pglite', close: () => client.close() };
 }
 
+function getHereDir(): string {
+  if (typeof __dirname === 'string') return __dirname;
+  try {
+    if (import.meta.url) return dirname(fileURLToPath(import.meta.url));
+  } catch {
+    // Repli vers process.cwd() en compilation CJS.
+  }
+  return process.cwd();
+}
+
 export function resolveMigrationsFolder(): string {
-  const here = dirname(fileURLToPath(import.meta.url));
+  const here = getHereDir();
   const candidates = [
     resolve(here, 'migrations'),
     resolve(here, '../src/db/migrations'),
@@ -60,6 +72,7 @@ export function resolveMigrationsFolder(): string {
 export async function runMigrations(handle: DatabaseHandle): Promise<void> {
   const migrationsFolder = resolveMigrationsFolder();
   if (handle.driver === 'pglite') {
+    const { migrate: migratePglite } = await import('drizzle-orm/pglite/migrator');
     await migratePglite(handle.db, { migrationsFolder });
   } else {
     await migratePg(handle.db as never, { migrationsFolder });
