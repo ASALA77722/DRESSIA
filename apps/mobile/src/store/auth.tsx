@@ -12,7 +12,7 @@ interface AuthValue {
   credits: Credits | null;
   flags: Record<string, boolean>;
   signIn: (email: string, password: string) => Promise<void>;
-  signUp: (input: { email: string; password: string; displayName?: string }) => Promise<void>;
+  signUp: (input: { email: string; password: string; displayName?: string; invitationCode: string }) => Promise<void>;
   signOut: () => Promise<void>;
   refresh: () => Promise<void>;
   savePreferences: (patch: Partial<Preferences>) => Promise<void>;
@@ -76,7 +76,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   );
 
   const signUp = useCallback(
-    async (input: { email: string; password: string; displayName?: string }) => {
+    async (input: { email: string; password: string; displayName?: string; invitationCode: string }) => {
       const res = await apiRequest<AuthResponse>('/auth/register', {
         method: 'POST',
         body: { ...input, acceptTerms: true },
