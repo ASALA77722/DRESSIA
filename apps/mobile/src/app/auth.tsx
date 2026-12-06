@@ -17,6 +17,7 @@ export default function AuthScreen() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [displayName, setDisplayName] = useState('');
+  const [invitationCode, setInvitationCode] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -30,7 +31,13 @@ export default function AuthScreen() {
         await signIn(email.trim(), password);
       } else if (mode === 'register') {
         if (password.length < 10) throw new Error('Le mot de passe doit contenir au moins 10 caractères.');
-        await signUp({ email: email.trim(), password, displayName: displayName.trim() || undefined });
+        if (!invitationCode.trim()) throw new Error('Veuillez saisir votre code d’invitation.');
+        await signUp({
+          email: email.trim(),
+          password,
+          displayName: displayName.trim() || undefined,
+          invitationCode: invitationCode.trim(),
+        });
       } else {
         const res = await apiRequest<{ message: string; emailDelivered: boolean }>('/auth/forgot-password', {
           method: 'POST',
@@ -61,7 +68,17 @@ export default function AuthScreen() {
 
           <Card style={{ gap: SPACING.sm }}>
             {mode === 'register' ? (
-              <Input label="Prénom ou pseudonyme" value={displayName} onChangeText={setDisplayName} autoCapitalize="words" textContentType="name" />
+              <>
+                <Input label="Prénom ou pseudonyme" value={displayName} onChangeText={setDisplayName} autoCapitalize="words" textContentType="name" />
+                <Input
+                  label="Code d’invitation"
+                  value={invitationCode}
+                  onChangeText={setInvitationCode}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  placeholder="Code fourni par l’administrateur"
+                />
+              </>
             ) : null}
             <Input
               label="Adresse e-mail"
