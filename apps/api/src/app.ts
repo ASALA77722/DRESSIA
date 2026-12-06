@@ -4,7 +4,6 @@ import cors from '@fastify/cors';
 import helmet from '@fastify/helmet';
 import multipart from '@fastify/multipart';
 import rateLimit from '@fastify/rate-limit';
-import fastifyStatic from '@fastify/static';
 import Fastify, { type FastifyInstance, type FastifyRequest } from 'fastify';
 import { ZodError } from 'zod';
 import type { AppContext } from './context';
@@ -230,6 +229,7 @@ export async function buildApp(ctx: AppContext): Promise<FastifyInstance> {
 
   const serveWeb = config.webDist && existsSync(join(config.webDist, 'index.html'));
   if (serveWeb && config.webDist) {
+    const { default: fastifyStatic } = await import('@fastify/static');
     await app.register(fastifyStatic, { root: config.webDist, prefix: '/', wildcard: false, index: ['index.html'] });
   }
 

@@ -3,14 +3,14 @@
   "buildCommand": "npm run build",
   "outputDirectory": "apps/mobile/dist",
   "functions": {
-    "api/index.js": {
+    "api/index.mjs": {
       "memory": 1024,
       "maxDuration": 60,
-      "includeFiles": "apps/api/models/**"
+      "includeFiles": "{apps/api/models/**,apps/api/dist/**}"
     }
   },
   "rewrites": [
-    { "source": "/api/(.*)", "destination": "/api/index?__dressia_path=$1" },
+    { "source": "/api/(.*)", "destination": "/api/index.mjs?__dressia_path=$1" },
     { "source": "/((?!api/).*)", "destination": "/index.html" }
   ],
   "crons": []
