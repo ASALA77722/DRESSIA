@@ -6,7 +6,7 @@
     "api/index.mjs": {
       "memory": 1024,
       "maxDuration": 60,
-      "includeFiles": "{apps/api/models/**,apps/api/dist/**}"
+      "includeFiles": "apps/api/models/**"
     }
   },
   "rewrites": [
