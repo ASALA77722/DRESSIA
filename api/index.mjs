@@ -1,8 +1,6 @@
-const mod = require('../apps/api/dist/cjs/index.cjs');
-const handler = mod.default || mod;
-const redactText = mod.redactText || ((s) => s);
+import handler, { redactText } from '../apps/api/dist/index.js';
 
-module.exports = async function (req, res) {
+export default async function (req, res) {
   try {
     if (req.url) {
       const parsed = new URL(req.url, 'http://localhost');
@@ -30,4 +28,4 @@ module.exports = async function (req, res) {
       );
     }
   }
-};
+}

@@ -6,7 +6,7 @@
   "description": "Backend DRESSIA / Ourlet : authentification, dressing, essayage IA, styliste, shopping, crédits, administration.",
   "scripts": {
     "dev": "tsx watch src/index.ts",
-    "build": "tsup src/index.ts --format esm --platform node --target node22 --out-dir dist --clean && tsup src/index.ts --format cjs --platform node --target node22 --out-dir dist/cjs --no-splitting",
+    "build": "tsup src/index.ts --format esm --platform node --target node22 --out-dir dist --clean",
     "start": "node dist/index.js",
     "test": "vitest run",
     "test:watch": "vitest",
