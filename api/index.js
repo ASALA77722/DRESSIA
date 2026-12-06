@@ -1,8 +1,8 @@
-import type { IncomingMessage, ServerResponse } from 'node:http';
-import handler from '../apps/api/src/index';
-import { redactText } from '../apps/api/src/lib/redact';
+const mod = require('../apps/api/dist/cjs/index.cjs');
+const handler = mod.default || mod;
+const redactText = mod.redactText || ((s) => s);
 
-export default async function (req: IncomingMessage, res: ServerResponse): Promise<void> {
+module.exports = async function (req, res) {
   try {
     if (req.url) {
       const parsed = new URL(req.url, 'http://localhost');
@@ -30,4 +30,4 @@ export default async function (req: IncomingMessage, res: ServerResponse): Promi
       );
     }
   }
-}
+};
