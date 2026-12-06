@@ -55,8 +55,8 @@ export class GarmentClassifier {
     const meta = JSON.parse(readFileSync(metaPath, 'utf8')) as ClassifierMeta;
     // onnxruntime-web est chargé dynamiquement : l'API démarre même si le moteur WASM est indisponible.
     const ort = (await import('onnxruntime-web')) as unknown as OrtLike;
-    const require = createRequire(import.meta.url);
-    const dist = dirname(require.resolve('onnxruntime-web'));
+    const reqFn = typeof require === 'function' ? require : createRequire(import.meta.url);
+    const dist = dirname(reqFn.resolve('onnxruntime-web'));
     ort.env.wasm.numThreads = 1;
     ort.env.wasm.wasmPaths = pathToFileURL(dist + '/').href;
     const session = await ort.InferenceSession.create(modelPath, { executionProviders: ['wasm'] });

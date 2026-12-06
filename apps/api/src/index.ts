@@ -12,8 +12,18 @@ import { LocalStorage, SupabaseStorage } from './modules/files/storage';
 import { GarmentClassifier } from './modules/wardrobe/classifier';
 import { buildApp } from './app';
 
+function getHereDir(): string {
+  if (typeof __dirname === 'string') return __dirname;
+  try {
+    if (import.meta.url) return dirname(fileURLToPath(import.meta.url));
+  } catch {
+    // Repli vers process.cwd() si import.meta.url est indisponible (ex: compilation CJS).
+  }
+  return process.cwd();
+}
+
 function resolveModelsDir(): string {
-  const here = dirname(fileURLToPath(import.meta.url));
+  const here = getHereDir();
   const candidates = [
     ...(process.env.MODELS_DIR ? [resolve(process.env.MODELS_DIR)] : []),
     resolve(here, '../models'),
