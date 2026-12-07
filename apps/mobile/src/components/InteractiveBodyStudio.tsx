@@ -1,8 +1,8 @@
 import { Image } from 'expo-image';
 import { Camera, Check, Lock, Plus, RotateCcw, RotateCw, Shirt, Sparkles, WandSparkles } from 'lucide-react-native';
-import { useMemo, useRef, useState } from 'react';
-import { PanResponder, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
-import Svg, { Circle, G, Line, Polygon } from 'react-native-svg';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Animated, Easing, PanResponder, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
+import Svg, { Circle, Ellipse, G, Line, Polygon } from 'react-native-svg';
 import { apiRequest, errorMessage } from '../api/client';
 import type { Garment, PersonPhoto } from '../api/types';
 import { useTheme } from '../theme/ThemeProvider';
@@ -160,6 +160,9 @@ export function InteractiveBodyStudio({
 }: InteractiveBodyStudioProps) {
   const { colors } = useTheme();
   const [rotationDeg, setRotationDeg] = useState(0);
+  const [spinning360, setSpinning360] = useState(false);
+  const spinAnim = useRef(new Animated.Value(0)).current;
+  const continuousDegRef = useRef(0);
   const [demoGender, setDemoGender] = useState<'woman' | 'man'>('woman');
   const [activeZone, setActiveZone] = useState<BodyZoneId>('head');
   const [actionMode, setActionMode] = useState<ZoneActionMode>('choose');
@@ -173,18 +176,82 @@ export function InteractiveBodyStudio({
   const dragStartDeg = useRef(0);
   const panResponder = useRef(
     PanResponder.create({
-      onMoveShouldSetPanResponder: (_evt, gesture) => Math.abs(gesture.dx) > 10 && Math.abs(gesture.dy) < 25,
+      onMoveShouldSetPanResponder: (_evt, gesture) => Math.abs(gesture.dx) > 8 && Math.abs(gesture.dy) < 25,
       onPanResponderGrant: () => {
-        setRotationDeg((current) => {
-          dragStartDeg.current = current;
-          return current;
-        });
+        spinAnim.stopAnimation();
+        setSpinning360(false);
+        dragStartDeg.current = continuousDegRef.current;
       },
       onPanResponderMove: (_evt, gesture) => {
-        setRotationDeg(normalizeAngle(Math.round(dragStartDeg.current + gesture.dx * 0.7)));
+        const next = Math.round(dragStartDeg.current + gesture.dx * 1.1);
+        continuousDegRef.current = next;
+        spinAnim.setValue(next);
+        setRotationDeg(normalizeAngle(next));
       },
     })
   ).current;
+
+  function rotateBy(delta: number) {
+    spinAnim.stopAnimation();
+    setSpinning360(false);
+    const target = continuousDegRef.current + delta;
+    continuousDegRef.current = target;
+    setRotationDeg(normalizeAngle(target));
+    Animated.timing(spinAnim, {
+      toValue: target,
+      duration: 360,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: true,
+    }).start();
+  }
+
+  function rotateToPreset(targetDeg: number) {
+    spinAnim.stopAnimation();
+    setSpinning360(false);
+    const currentNorm = normalizeAngle(continuousDegRef.current);
+    let delta = targetDeg - currentNorm;
+    if (delta > 180) delta -= 360;
+    if (delta < -180) delta += 360;
+    const target = continuousDegRef.current + delta;
+    continuousDegRef.current = target;
+    setRotationDeg(normalizeAngle(targetDeg));
+    Animated.timing(spinAnim, {
+      toValue: target,
+      duration: 420,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: true,
+    }).start();
+  }
+
+  function triggerFull360Spin() {
+    spinAnim.stopAnimation();
+    setSpinning360(true);
+    const start = continuousDegRef.current;
+    const target = start + 360;
+    continuousDegRef.current = target;
+    const subId = spinAnim.addListener(({ value }) => {
+      setRotationDeg(normalizeAngle(Math.round(value)));
+    });
+    Animated.timing(spinAnim, {
+      toValue: target,
+      duration: 2200,
+      easing: Easing.inOut(Easing.ease),
+      useNativeDriver: true,
+    }).start(() => {
+      spinAnim.removeListener(subId);
+      const norm = normalizeAngle(target);
+      continuousDegRef.current = norm;
+      spinAnim.setValue(norm);
+      setRotationDeg(norm);
+      setSpinning360(false);
+    });
+  }
+
+  useEffect(() => {
+    return () => {
+      spinAnim.stopAnimation();
+    };
+  }, [spinAnim]);
 
   const angleKey = closestAngleKey(rotationDeg);
   const angleMeta = BODY_ANGLES.find((a) => a.key === angleKey) ?? BODY_ANGLES[0]!;
@@ -196,20 +263,48 @@ export function InteractiveBodyStudio({
     return photos.find((p) => p.fileId === selectedPersonFileId) ?? photos[0] ?? null;
   }, [angleMeta.label, photos, selectedPersonFileId]);
 
+  const frontPhoto = useMemo(
+    () => photos.find((p) => p.label.toLowerCase().includes('face')) ?? photos.find((p) => p.fileId === selectedPersonFileId) ?? photos[0] ?? null,
+    [photos, selectedPersonFileId]
+  );
+
+  const backPhoto = useMemo(
+    () => photos.find((p) => p.label.toLowerCase().includes('dos')) ?? null,
+    [photos]
+  );
+
   const usingAngleSpecificPhoto = useMemo(
     () => Boolean(photos.find((p) => p.label.toLowerCase().includes(angleMeta.label.toLowerCase()))),
     [angleMeta.label, photos]
   );
 
-  // Rotation visuelle fluide : inclinaison 3D douce sans retourner à l'envers si une vraie photo d'angle est absente.
-  const visualRotateY = useMemo(() => {
-    if (usingAngleSpecificPhoto) return 0;
-    const n = normalizeAngle(rotationDeg);
-    if (n <= 90) return n * 0.42;
-    if (n <= 180) return (180 - n) * -0.42;
-    if (n <= 270) return (n - 180) * 0.42;
-    return (360 - n) * -0.42;
-  }, [rotationDeg, usingAngleSpecificPhoto]);
+  // Interpolation 360° complète pour les faces avant (0°..360°) et arrière (180°..540°).
+  const frontRotateY = useMemo(
+    () =>
+      spinAnim.interpolate({
+        inputRange: [-3600, 3600],
+        outputRange: ['-3600deg', '3600deg'],
+      }),
+    [spinAnim]
+  );
+  const backRotateY = useMemo(
+    () =>
+      spinAnim.interpolate({
+        inputRange: [-3600, 3600],
+        outputRange: ['-3420deg', '3780deg'],
+      }),
+    [spinAnim]
+  );
+  const turntableRotateZ = useMemo(
+    () =>
+      spinAnim.interpolate({
+        inputRange: [-3600, 3600],
+        outputRange: ['-3600deg', '3600deg'],
+      }),
+    [spinAnim]
+  );
+  const isEdgeOnRest = !spinning360 && !usingAngleSpecificPhoto && (rotationDeg === 90 || rotationDeg === 270);
+  const edgeOnDisplayDeg = rotationDeg === 90 ? '68deg' : '-68deg';
 
   const currentZone = BODY_ZONES.find((z) => z.id === activeZone) ?? BODY_ZONES[0]!;
 
@@ -326,30 +421,90 @@ export function InteractiveBodyStudio({
         </Row>
       ) : null}
 
-      {/* Scène centrale : silhouette / photo rotative + flèches anatomiques + boutons au bout des flèches */}
+      {/* Scène centrale : silhouette / photo rotative 360° + flèches anatomiques + boutons au bout des flèches */}
       <View {...panResponder.panHandlers} style={[styles.stageBox, { borderColor: colors.border, backgroundColor: '#101016' }]}>
-        <View
-          style={[
-            styles.bodyTransformWrap,
-            {
-              transform: [
-                { perspective: 900 },
-                { rotateY: `${visualRotateY}deg` },
-                { scaleX: angleKey === 'back' && !usingAngleSpecificPhoto ? -1 : 1 },
-              ],
-            },
-          ]}
-        >
-          {activePhoto ? (
+        {usingAngleSpecificPhoto && !spinning360 && angleKey !== 'front' && activePhoto ? (
+          <View style={styles.bodyTransformWrap}>
             <RemoteImage uri={activePhoto.file.signedUrl} style={styles.bodyPhoto} />
-          ) : (
-            <Image
-              source={demoGender === 'woman' ? DEMO_WOMAN : DEMO_MAN}
-              style={styles.bodyPhoto}
-              contentFit="contain"
-              accessibilityLabel="Silhouette corps entier interactive"
-            />
-          )}
+          </View>
+        ) : (
+          <View style={styles.bodyTransformWrap}>
+            {/* Face avant (0°..360°) */}
+            <Animated.View
+              style={[
+                StyleSheet.absoluteFill,
+                {
+                  backfaceVisibility: 'hidden',
+                  transform: [{ perspective: 950 }, { rotateY: isEdgeOnRest ? edgeOnDisplayDeg : frontRotateY }],
+                },
+              ]}
+            >
+              {frontPhoto ? (
+                <RemoteImage uri={frontPhoto.file.signedUrl} style={styles.bodyPhoto} />
+              ) : (
+                <Image
+                  source={demoGender === 'woman' ? DEMO_WOMAN : DEMO_MAN}
+                  style={styles.bodyPhoto}
+                  contentFit="contain"
+                  accessibilityLabel="Silhouette corps entier interactive face"
+                />
+              )}
+            </Animated.View>
+
+            {/* Face arrière (180°..540°) pour une vraie rotation 360° continue */}
+            <Animated.View
+              style={[
+                StyleSheet.absoluteFill,
+                {
+                  backfaceVisibility: 'hidden',
+                  transform: [
+                    { perspective: 950 },
+                    { rotateY: isEdgeOnRest ? (rotationDeg === 90 ? '-112deg' : '112deg') : backRotateY },
+                  ],
+                },
+              ]}
+            >
+              {backPhoto ? (
+                <RemoteImage uri={backPhoto.file.signedUrl} style={styles.bodyPhoto} />
+              ) : frontPhoto ? (
+                <View style={[styles.bodyPhoto, { opacity: 0.72 }]}>
+                  <RemoteImage uri={frontPhoto.file.signedUrl} style={styles.bodyPhoto} />
+                </View>
+              ) : (
+                <View style={[styles.bodyPhoto, { opacity: 0.72 }]}>
+                  <Image
+                    source={demoGender === 'woman' ? DEMO_WOMAN : DEMO_MAN}
+                    style={styles.bodyPhoto}
+                    contentFit="contain"
+                    accessibilityLabel="Silhouette corps entier interactive dos"
+                  />
+                </View>
+              )}
+              {!backPhoto ? (
+                <View style={styles.backBadge}>
+                  <Txt variant="caption" color="#F5F2EC" style={{ fontSize: 11 }}>
+                    Vue dos · 180°
+                  </Txt>
+                </View>
+              ) : null}
+            </Animated.View>
+          </View>
+        )}
+
+        {/* Plateau rotatif 360° aux pieds */}
+        <View pointerEvents="none" style={styles.turntableWrap}>
+          <Animated.View
+            style={{
+              width: 110,
+              height: 110,
+              transform: [{ perspective: 600 }, { rotateX: '72deg' }, { rotateZ: turntableRotateZ }],
+            }}
+          >
+            <Svg viewBox="0 0 110 110" width="110" height="110">
+              <Ellipse cx="55" cy="55" rx="48" ry="48" stroke="rgba(226, 146, 166, 0.45)" strokeWidth="2.5" strokeDasharray="8 6" fill="none" />
+              <Circle cx="55" cy="7" r="5" fill="#E292A6" />
+            </Svg>
+          </Animated.View>
         </View>
 
         {/* Flèches SVG pointant vers chaque zone du corps */}
@@ -430,11 +585,11 @@ export function InteractiveBodyStudio({
           <Txt variant="caption" color={colors.textMuted}>
             Faites glisser la silhouette ou tournez par angle :
           </Txt>
-          <Row gap={6}>
+          <Row gap={6} style={{ flexWrap: 'wrap' }}>
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="Tourner le corps à gauche"
-              onPress={() => setRotationDeg((d) => normalizeAngle(d - 45))}
+              onPress={() => rotateBy(-45)}
               style={[styles.rotateBtn, { borderColor: colors.border, backgroundColor: colors.surfaceAlt }]}
             >
               <RotateCcw size={13} color={colors.accent} />
@@ -444,8 +599,19 @@ export function InteractiveBodyStudio({
             </Pressable>
             <Pressable
               accessibilityRole="button"
+              accessibilityLabel="Faire un tour complet à 360°"
+              onPress={triggerFull360Spin}
+              style={[styles.rotateBtn, { borderColor: colors.accentBorder, backgroundColor: colors.accentSoft }]}
+            >
+              <RotateCw size={13} color={colors.accent} />
+              <Txt variant="caption" color={colors.accent}>
+                {spinning360 ? 'Rotation…' : 'Tourner 360°'}
+              </Txt>
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
               accessibilityLabel="Tourner le corps à droite"
-              onPress={() => setRotationDeg((d) => normalizeAngle(d + 45))}
+              onPress={() => rotateBy(45)}
               style={[styles.rotateBtn, { borderColor: colors.border, backgroundColor: colors.surfaceAlt }]}
             >
               <Txt variant="caption" color={colors.text}>
@@ -465,7 +631,7 @@ export function InteractiveBodyStudio({
                 key={item.key}
                 accessibilityRole="button"
                 accessibilityState={{ selected }}
-                onPress={() => setRotationDeg(item.degrees)}
+                onPress={() => rotateToPreset(item.degrees)}
                 style={[
                   styles.smallChip,
                   {
@@ -735,10 +901,28 @@ const styles = StyleSheet.create({
   bodyTransformWrap: {
     width: '100%',
     height: '100%',
+    position: 'relative',
   },
   bodyPhoto: {
     width: '100%',
     height: '100%',
+  },
+  backBadge: {
+    position: 'absolute',
+    top: 10,
+    alignSelf: 'center',
+    backgroundColor: 'rgba(8, 8, 11, 0.78)',
+    paddingHorizontal: 10,
+    paddingVertical: 3,
+    borderRadius: RADIUS.pill,
+  },
+  turntableWrap: {
+    position: 'absolute',
+    bottom: -14,
+    left: 0,
+    right: 0,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   arrowTipButton: {
     position: 'absolute',

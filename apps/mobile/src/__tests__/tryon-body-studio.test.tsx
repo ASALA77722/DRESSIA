@@ -132,6 +132,7 @@ describe('studio interactif corps entier, caméra guidée, rotation et flèches'
     expect(screen.getByText('45° · Profil droit')).toBeTruthy();
     await fireEvent.press(screen.getByRole('button', { name: 'Dos (180°)' }));
     expect(screen.getByText('180° · Dos')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Faire un tour complet à 360°' })).toBeTruthy();
 
     // Appuyer au bout de la flèche Pieds -> choisir les bottes -> passer en mode Habillé -> lancer
     await fireEvent.press(screen.getByRole('button', { name: 'Zone Pieds : Pieds · Bottes' }));
