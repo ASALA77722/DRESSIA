@@ -158,7 +158,7 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: AppContext, guards
         })
         .returning();
 
-      await ctx.db.insert(userPreferences).values({ userId: user!.id }).onConflictDoNothing();
+      await ctx.db.insert(userPreferences).values({ userId: user!.id, theme: 'dark', accent: 'rose' }).onConflictDoNothing();
       await ctx.db.insert(consents).values([
         { userId: user!.id, type: 'terms', granted: true, version: ctx.config.termsVersion, ip: req.ip },
         { userId: user!.id, type: 'privacy', granted: true, version: ctx.config.privacyVersion, ip: req.ip },

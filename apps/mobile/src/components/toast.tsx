@@ -37,15 +37,18 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   }, [toast, opacity]);
 
   const value = useMemo(() => ({ show }), [show]);
-  const toneColor = toast ? { info: colors.text, success: colors.success, error: colors.danger }[toast.tone] : colors.text;
+  const toneColor = toast ? { info: colors.accent, success: colors.success, error: colors.danger }[toast.tone] : colors.accent;
 
   return (
     <ToastContext.Provider value={value}>
       {children}
       {toast ? (
-        <View pointerEvents="none" style={[styles.wrapper, { bottom: insets.bottom + 78 }]}>
-          <Animated.View style={[styles.toast, { backgroundColor: colors.surface, borderColor: toneColor, opacity }]}>
-            <Animated.Text style={{ color: colors.text, fontFamily: FONTS.medium, fontSize: 14 }}>{toast.message}</Animated.Text>
+        <View pointerEvents="none" style={[styles.wrapper, { bottom: Math.max(insets.bottom, 10) + 72 }]}>
+          <Animated.View style={[styles.toast, { backgroundColor: colors.surfaceElevated, borderColor: colors.border, opacity }]}>
+            <View style={[styles.dot, { backgroundColor: toneColor }]} />
+            <Animated.Text style={{ color: colors.text, fontFamily: FONTS.medium, fontSize: 13.5, flexShrink: 1 }}>
+              {toast.message}
+            </Animated.Text>
           </Animated.View>
         </View>
       ) : null}
@@ -61,5 +64,19 @@ export function useToast(): ToastValue {
 
 const styles = StyleSheet.create({
   wrapper: { position: 'absolute', left: 16, right: 16, alignItems: 'center' },
-  toast: { borderWidth: 1, borderRadius: RADIUS.pill, paddingVertical: 12, paddingHorizontal: 18, maxWidth: 520 },
+  toast: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    borderWidth: 1,
+    borderRadius: RADIUS.pill,
+    paddingVertical: 12,
+    paddingHorizontal: 18,
+    maxWidth: 520,
+    shadowColor: '#000',
+    shadowOpacity: 0.35,
+    shadowRadius: 12,
+    shadowOffset: { width: 0, height: 6 },
+  },
+  dot: { width: 8, height: 8, borderRadius: 4 },
 });

@@ -1,11 +1,12 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { useRouter } from 'expo-router';
+import { Download, Lock, ShieldAlert } from 'lucide-react-native';
 import { useState } from 'react';
 import { View } from 'react-native';
 import { apiRequest, errorMessage } from '@/api/client';
 import { formatDate, useApiQuery } from '@/api/hooks';
 import { useToast } from '@/components/toast';
-import { Banner, Button, Card, Chip, Input, Loading, Row, Screen, SectionTitle, Txt } from '@/components/ui';
+import { Badge, Banner, Button, Card, Chip, Divider, Input, Loading, PageHeader, Row, Screen, SectionTitle, Txt } from '@/components/ui';
 import { useAuth } from '@/store/auth';
 import { useTheme } from '@/theme/ThemeProvider';
 import { SPACING } from '@/theme/tokens';
@@ -84,8 +85,13 @@ export default function PrivacyScreen() {
 
   return (
     <Screen>
-      <Card style={{ gap: 6 }}>
-        <Txt variant="title">Vos photos restent privées</Txt>
+      <PageHeader eyebrow="PROTECTION & RGPD" title="Confidentialité" />
+
+      <Card variant="accent" style={{ gap: 10 }}>
+        <Row gap={SPACING.sm}>
+          <Lock size={18} color={colors.accent} />
+          <Txt variant="title">Vos photos restent privées</Txt>
+        </Row>
         <Txt variant="body" color={colors.textMuted}>
           Les photos de vêtements, de vous et les essayages sont stockés dans un espace privé, accessibles uniquement par vous au moyen de liens signés temporaires. Elles ne sont jamais publiées.
         </Txt>
@@ -94,29 +100,35 @@ export default function PrivacyScreen() {
       <SectionTitle>Consentements</SectionTitle>
       <Card style={{ gap: SPACING.sm }}>
         {(['terms', 'privacy'] as const).map((type) => (
-          <Row key={type} style={{ justifyContent: 'space-between' }}>
-            <View style={{ flex: 1 }}>
-              <Txt variant="label">{type === 'terms' ? 'Conditions d’utilisation' : 'Politique de confidentialité'}</Txt>
-              <Txt variant="caption" color={colors.textMuted}>
-                Requises pour utiliser le service · version {consents.data?.current[type]?.version ?? '—'}
-              </Txt>
-            </View>
-            <Chip label="Acceptées" selected />
-          </Row>
+          <View key={type} style={{ gap: SPACING.sm }}>
+            <Row style={{ justifyContent: 'space-between' }}>
+              <View style={{ flex: 1, gap: 2 }}>
+                <Txt variant="label">{type === 'terms' ? 'Conditions d’utilisation' : 'Politique de confidentialité'}</Txt>
+                <Txt variant="caption" color={colors.textMuted}>
+                  Requises pour utiliser le service · version {consents.data?.current[type]?.version ?? '—'}
+                </Txt>
+              </View>
+              <Badge label="Acceptées" tone="accent" />
+            </Row>
+            <Divider />
+          </View>
         ))}
-        {OPTIONAL_CONSENTS.map((item) => {
+        {OPTIONAL_CONSENTS.map((item, idx) => {
           const granted = consents.data?.current[item.type]?.granted === true;
           return (
-            <Row key={item.type} style={{ justifyContent: 'space-between', alignItems: 'flex-start' }} gap={SPACING.sm}>
-              <View style={{ flex: 1 }}>
-                <Txt variant="label">{item.label}</Txt>
-                <Txt variant="caption" color={colors.textMuted}>{item.description}</Txt>
-                {consents.data?.current[item.type] ? (
-                  <Txt variant="caption" color={colors.textMuted}>Modifié le {formatDate(consents.data.current[item.type]!.grantedAt)}</Txt>
-                ) : null}
-              </View>
-              <Chip label={granted ? 'Activé' : 'Désactivé'} selected={granted} onPress={() => void setConsent(item.type, !granted)} />
-            </Row>
+            <View key={item.type} style={{ gap: SPACING.sm }}>
+              <Row style={{ justifyContent: 'space-between', alignItems: 'flex-start' }} gap={SPACING.sm}>
+                <View style={{ flex: 1, gap: 3 }}>
+                  <Txt variant="label">{item.label}</Txt>
+                  <Txt variant="caption" color={colors.textMuted}>{item.description}</Txt>
+                  {consents.data?.current[item.type] ? (
+                    <Txt variant="caption" color={colors.textSubtle}>Modifié le {formatDate(consents.data.current[item.type]!.grantedAt)}</Txt>
+                  ) : null}
+                </View>
+                <Chip label={granted ? 'Activé' : 'Désactivé'} selected={granted} onPress={() => void setConsent(item.type, !granted)} />
+              </Row>
+              {idx < OPTIONAL_CONSENTS.length - 1 ? <Divider /> : null}
+            </View>
           );
         })}
       </Card>
@@ -126,11 +138,15 @@ export default function PrivacyScreen() {
         <Txt variant="body" color={colors.textMuted}>
           Exportez l’ensemble de vos données (compte, préférences, consentements, dressing, essayages, crédits) au format JSON.
         </Txt>
-        <Button label="Exporter mes données" variant="secondary" onPress={() => void exportData()} loading={exporting} />
+        <Button label="Exporter mes données" variant="secondary" onPress={() => void exportData()} loading={exporting} icon={<Download size={16} color={colors.text} />} />
       </Card>
 
       <SectionTitle>Supprimer mon compte</SectionTitle>
-      <Card style={{ gap: SPACING.sm }}>
+      <Card style={{ gap: SPACING.sm, borderColor: `${colors.danger}44` }}>
+        <Row gap={SPACING.sm}>
+          <ShieldAlert size={18} color={colors.danger} />
+          <Txt variant="title" color={colors.danger}>Zone définitive</Txt>
+        </Row>
         <Txt variant="body" color={colors.textMuted}>
           La suppression est immédiate et irréversible : compte, photos, vêtements, tenues, essayages, messages du styliste et historique des crédits.
         </Txt>

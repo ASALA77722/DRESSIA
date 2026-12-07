@@ -1,11 +1,12 @@
 import { useQueryClient } from '@tanstack/react-query';
+import { Activity, Shield, Users } from 'lucide-react-native';
 import { useState } from 'react';
 import { ScrollView, View } from 'react-native';
 import { apiRequest, errorMessage } from '@/api/client';
 import { formatDate, formatPrice, useApiQuery } from '@/api/hooks';
 import type { Plan } from '@/api/types';
 import { useToast } from '@/components/toast';
-import { Banner, Button, Card, Chip, EmptyState, Input, Loading, Row, Screen, SectionTitle, Txt } from '@/components/ui';
+import { Badge, Banner, Button, Card, Chip, EmptyState, Input, Loading, PageHeader, Row, Screen, SectionTitle, StatTile, Txt } from '@/components/ui';
 import { useAuth } from '@/store/auth';
 import { useTheme } from '@/theme/ThemeProvider';
 import { SPACING } from '@/theme/tokens';
@@ -57,10 +58,8 @@ interface ProviderSummary {
   isEnabled: boolean;
   isDefault: boolean;
   ready: boolean;
-  /** Fournisseur purement local (outil de test) : aucun appel réseau, aucun coût, aucune clé. */
   localOnly: boolean;
   hasSecret: boolean;
-  /** Empreinte non réversible de la clé chargée : aucun caractère de la clé n'est renvoyé. */
   secretFingerprint: string | null;
   model: string | null;
   modelAllowed: boolean;
@@ -81,7 +80,6 @@ interface RoutingState {
   providers: Array<{ provider: string; label: string; status: 'active' | 'retired'; ready: boolean; isDefault: boolean; localOnly: boolean; multiGarment: boolean }>;
 }
 
-/** Plafond de dépense mensuel des essayages : global, toutes offres confondues, jamais désactivable. */
 interface SpendCap {
   capCents: number;
   currency: string;
@@ -153,16 +151,6 @@ interface CreditEntry {
   reason: string;
   description: string | null;
   createdAt: string;
-}
-
-function Stat({ label, value }: { label: string; value: string | number }) {
-  const { colors } = useTheme();
-  return (
-    <View style={{ flex: 1, minWidth: 130, gap: 2 }}>
-      <Txt variant="caption" color={colors.textMuted}>{label}</Txt>
-      <Txt variant="h2">{value}</Txt>
-    </View>
-  );
 }
 
 /** Administration : indicateurs, utilisateurs, fournisseurs, offres, coûts, revenus et erreurs. */
@@ -262,16 +250,23 @@ export default function AdminScreen() {
   if (!isAdmin) {
     return (
       <Screen>
-        <EmptyState title="Accès réservé" message="Ce compte n’a pas les droits d’administration." />
+        <EmptyState title="Accès réservé" message="Ce compte n’a pas les droits d’administration." icon={<Shield size={24} color={colors.accent} />} />
       </Screen>
     );
   }
 
   return (
     <Screen>
+      <PageHeader eyebrow="CONSOLE OPÉRATIONS" title="Administration" />
+
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: SPACING.sm }}>
         {(['synthese', 'utilisateurs', 'fournisseurs', 'offres', 'activite'] as const).map((t) => (
-          <Chip key={t} label={{ synthese: 'Synthèse', utilisateurs: 'Utilisateurs', fournisseurs: 'Fournisseurs', offres: 'Offres', activite: 'Activité' }[t]} selected={tab === t} onPress={() => setTab(t)} />
+          <Chip
+            key={t}
+            label={{ synthese: 'Synthèse', utilisateurs: 'Utilisateurs', fournisseurs: 'Fournisseurs', offres: 'Offres', activite: 'Activité' }[t]}
+            selected={tab === t}
+            onPress={() => setTab(t)}
+          />
         ))}
       </ScrollView>
 
@@ -282,18 +277,18 @@ export default function AdminScreen() {
           <Banner tone="error" title="Indicateurs indisponibles" message={metrics.error ? errorMessage(metrics.error) : ''} />
         ) : (
           <>
-            <Card style={{ flexDirection: 'row', flexWrap: 'wrap', gap: SPACING.md }}>
-              <Stat label="Comptes" value={metrics.data.users.total} />
-              <Stat label="Nouveaux (30 j)" value={metrics.data.users.new30d} />
-              <Stat label="Premium" value={metrics.data.users.premium} />
-              <Stat label="Suspendus" value={metrics.data.users.suspended} />
-              <Stat label="Vêtements" value={metrics.data.content.garments} />
-              <Stat label="Tenues" value={metrics.data.content.outfits} />
-              <Stat label="Générations" value={metrics.data.tryon.generations} />
-              <Stat label="Coût vérifié" value={`${(metrics.data.tryon.cost.actualCents / 100).toFixed(3)} ${metrics.data.tryon.cost.currency}`} />
-              <Stat label="Coût non vérifié" value={`${(metrics.data.tryon.cost.uncertainCents / 100).toFixed(3)} ${metrics.data.tryon.cost.currency}`} />
-              <Stat label="Erreurs (24 h)" value={metrics.data.errors.last24h} />
-            </Card>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: SPACING.sm }}>
+              <StatTile label="Comptes" value={metrics.data.users.total} />
+              <StatTile label="Nouveaux (30 j)" value={metrics.data.users.new30d} />
+              <StatTile label="Premium" value={metrics.data.users.premium} />
+              <StatTile label="Suspendus" value={metrics.data.users.suspended} />
+              <StatTile label="Vêtements" value={metrics.data.content.garments} />
+              <StatTile label="Tenues" value={metrics.data.content.outfits} />
+              <StatTile label="Générations" value={metrics.data.tryon.generations} />
+              <StatTile label="Erreurs (24 h)" value={metrics.data.errors.last24h} />
+              <StatTile label="Coût vérifié" value={`${(metrics.data.tryon.cost.actualCents / 100).toFixed(3)} ${metrics.data.tryon.cost.currency}`} />
+              <StatTile label="Coût non vérifié" value={`${(metrics.data.tryon.cost.uncertainCents / 100).toFixed(3)} ${metrics.data.tryon.cost.currency}`} />
+            </View>
             <Txt variant="caption" color={colors.textMuted}>
               Coût des essayages : montants vérifiés (consommation renvoyée par le fournisseur) et montants que le fournisseur a pu facturer sans vérification possible (délai dépassé, coupure).
             </Txt>
@@ -329,17 +324,17 @@ export default function AdminScreen() {
             </Card>
 
             <SectionTitle>Crédits</SectionTitle>
-            <Card style={{ flexDirection: 'row', flexWrap: 'wrap', gap: SPACING.md }}>
-              <Stat label="Accordés" value={metrics.data.credits.granted} />
-              <Stat label="Consommés" value={metrics.data.credits.consumed} />
-              <Stat label="En circulation" value={metrics.data.credits.outstanding} />
-            </Card>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: SPACING.sm }}>
+              <StatTile label="Accordés" value={metrics.data.credits.granted} />
+              <StatTile label="Consommés" value={metrics.data.credits.consumed} />
+              <StatTile label="En circulation" value={metrics.data.credits.outstanding} />
+            </View>
 
             <SectionTitle>Dernières erreurs</SectionTitle>
             {errors.data?.errors.length ? (
               errors.data.errors.map((row) => (
-                <Card key={row.id} style={{ gap: 2 }}>
-                  <Txt variant="label" color={row.level === 'error' ? colors.danger : colors.warning}>{row.code ?? row.level}</Txt>
+                <Card key={row.id} style={{ gap: 4 }}>
+                  <Badge label={row.code ?? row.level ?? 'error'} tone={row.level === 'error' ? 'danger' : 'warning'} />
                   <Txt variant="caption">{row.message}</Txt>
                   <Txt variant="caption" color={colors.textMuted}>{row.route ?? '—'} · {formatDate(row.createdAt)}</Txt>
                 </Card>
@@ -360,13 +355,16 @@ export default function AdminScreen() {
           ) : users.data?.users.length ? (
             users.data.users.map((u) => (
               <Card key={u.id} style={{ gap: SPACING.sm }}>
-                <View>
-                  <Txt variant="title">{u.displayName}</Txt>
-                  <Txt variant="caption" color={colors.textMuted}>{u.email} · {u.role} · inscrit le {formatDate(u.createdAt)}</Txt>
-                  <Txt variant="caption" color={colors.textMuted}>
-                    {u.plan} · {u.status} · {u.credits} crédit(s) · dernière connexion : {formatDate(u.lastLoginAt)}
-                  </Txt>
-                </View>
+                <Row style={{ justifyContent: 'space-between', alignItems: 'flex-start' }}>
+                  <View style={{ flex: 1, gap: 2 }}>
+                    <Txt variant="title">{u.displayName}</Txt>
+                    <Txt variant="caption" color={colors.textMuted}>{u.email} · {u.role} · inscrit le {formatDate(u.createdAt)}</Txt>
+                    <Txt variant="caption" color={colors.textMuted}>
+                      {u.credits} crédit(s) · dernière connexion : {formatDate(u.lastLoginAt)}
+                    </Txt>
+                  </View>
+                  <Badge label={u.status === 'suspended' ? 'Suspendu' : u.plan} tone={u.status === 'suspended' ? 'danger' : u.plan === 'premium' ? 'accent' : 'neutral'} />
+                </Row>
                 <Row gap={SPACING.sm} style={{ flexWrap: 'wrap' }}>
                   <Chip
                     label={u.status === 'suspended' ? 'Réactiver' : 'Suspendre'}
@@ -420,7 +418,7 @@ export default function AdminScreen() {
               </Card>
             ))
           ) : (
-            <EmptyState title="Aucun compte" message="Aucun résultat pour cette recherche." />
+            <EmptyState title="Aucun compte" message="Aucun résultat pour cette recherche." icon={<Users size={24} color={colors.accent} />} />
           )}
 
           <SectionTitle>Derniers mouvements de crédits</SectionTitle>
@@ -428,11 +426,11 @@ export default function AdminScreen() {
             credits.data.entries.map((entry) => (
               <Card key={entry.id}>
                 <Row style={{ justifyContent: 'space-between' }}>
-                  <View style={{ flex: 1 }}>
+                  <View style={{ flex: 1, gap: 2 }}>
                     <Txt variant="label">{entry.email ?? 'compte supprimé'}</Txt>
                     <Txt variant="caption" color={colors.textMuted}>{entry.reason} · {entry.description ?? ''} · {formatDate(entry.createdAt)}</Txt>
                   </View>
-                  <Txt variant="title" color={entry.delta >= 0 ? colors.success : colors.text}>{entry.delta > 0 ? `+${entry.delta}` : entry.delta}</Txt>
+                  <Badge label={entry.delta > 0 ? `+${entry.delta}` : String(entry.delta)} tone={entry.delta >= 0 ? 'success' : 'neutral'} />
                 </Row>
               </Card>
             ))
@@ -445,11 +443,15 @@ export default function AdminScreen() {
       {tab === 'fournisseurs' ? (
         <>
           <SectionTitle>Appels aux fournisseurs d’essayage</SectionTitle>
-          <Card style={{ gap: SPACING.sm }}>
-            <Txt variant="label" color={routing.data?.spendLocked ? colors.success : colors.danger}>
+          <Card variant="accent" style={{ gap: SPACING.sm }}>
+            <Badge
+              label={routing.data?.spendLocked ? 'Verrou de dépense actif' : 'Verrou de dépense levé'}
+              tone={routing.data?.spendLocked ? 'success' : 'danger'}
+            />
+            <Txt variant="label">
               {routing.data?.spendLocked
-                ? 'Verrou de dépense actif : aucun appel n’est envoyé aux fournisseurs'
-                : 'Verrou de dépense levé : les fournisseurs activés peuvent être appelés'}
+                ? 'Aucun appel n’est envoyé aux fournisseurs'
+                : 'Les fournisseurs activés peuvent être appelés'}
             </Txt>
             <Txt variant="caption" color={colors.textMuted}>
               Le verrou est actif par défaut. Le lever autorise les essayages à envoyer des photos aux fournisseurs activés et à générer des coûts. Un fournisseur sans clé ou retiré n’est jamais appelé.
@@ -596,7 +598,7 @@ export default function AdminScreen() {
           {settings.data?.flags.map((flag) => (
             <Card key={flag.key}>
               <Row style={{ justifyContent: 'space-between' }} gap={SPACING.sm}>
-                <View style={{ flex: 1 }}>
+                <View style={{ flex: 1, gap: 2 }}>
                   <Txt variant="label">{flag.key}</Txt>
                   <Txt variant="caption" color={colors.textMuted}>{flag.description}</Txt>
                 </View>
@@ -606,7 +608,7 @@ export default function AdminScreen() {
           ))}
 
           <SectionTitle>Réglages</SectionTitle>
-          <Card style={{ gap: 4 }}>
+          <Card style={{ gap: 6 }}>
             {settings.data?.settings.map((setting) => (
               <Row key={setting.key} style={{ justifyContent: 'space-between' }}>
                 <Txt variant="caption" color={colors.textMuted}>{setting.key}</Txt>
@@ -622,7 +624,7 @@ export default function AdminScreen() {
           <Loading />
         ) : (
           plans.data?.plans.map((plan) => (
-            <Card key={plan.id} style={{ gap: 6 }}>
+            <Card key={plan.id} style={{ gap: 8 }}>
               <Row style={{ justifyContent: 'space-between' }}>
                 <Txt variant="title">{plan.name}</Txt>
                 <Txt variant="label">{formatPrice(plan.priceCents, plan.currency)}{plan.interval ? ` / ${plan.interval}` : ''}</Txt>
@@ -652,30 +654,26 @@ export default function AdminScreen() {
           <SectionTitle>Essayages récents</SectionTitle>
           {jobs.data?.jobs.length ? (
             jobs.data.jobs.map((job) => (
-              <Card key={job.id}>
-                <Row style={{ justifyContent: 'space-between' }}>
-                  <View style={{ flex: 1 }}>
-                    <Txt variant="label" color={job.status === 'failed' ? colors.danger : job.status === 'succeeded' ? colors.success : colors.text}>{job.status}</Txt>
-                    <Txt variant="caption" color={colors.textMuted}>
-                      {job.provider ?? '—'}{job.model ? ` (${job.model})` : ''} · {job.generations} génération(s) · {job.creditsCharged} crédit(s) · {formatDate(job.createdAt)}
-                    </Txt>
-                    <Txt variant="caption" color={colors.textMuted}>
-                      Coût vérifié : {((job.actualCostCents ?? 0) / 100).toFixed(4)} USD
-                      {job.uncertainCostCents ? ` · non vérifié : ${(job.uncertainCostCents / 100).toFixed(4)} USD` : ''} · estimé : {(job.estimatedCostCents / 100).toFixed(4)} USD
-                    </Txt>
-                    {job.errorCode ? <Txt variant="caption" color={colors.danger}>{job.errorCode}</Txt> : null}
-                  </View>
-                </Row>
+              <Card key={job.id} style={{ gap: 4 }}>
+                <Badge label={job.status} tone={job.status === 'failed' ? 'danger' : job.status === 'succeeded' ? 'success' : 'neutral'} />
+                <Txt variant="caption" color={colors.textMuted}>
+                  {job.provider ?? '—'}{job.model ? ` (${job.model})` : ''} · {job.generations} génération(s) · {job.creditsCharged} crédit(s) · {formatDate(job.createdAt)}
+                </Txt>
+                <Txt variant="caption" color={colors.textMuted}>
+                  Coût vérifié : {((job.actualCostCents ?? 0) / 100).toFixed(4)} USD
+                  {job.uncertainCostCents ? ` · non vérifié : ${(job.uncertainCostCents / 100).toFixed(4)} USD` : ''} · estimé : {(job.estimatedCostCents / 100).toFixed(4)} USD
+                </Txt>
+                {job.errorCode ? <Txt variant="caption" color={colors.danger}>{job.errorCode}</Txt> : null}
               </Card>
             ))
           ) : (
-            <Card><Txt variant="body" color={colors.textMuted}>Aucun essayage.</Txt></Card>
+            <EmptyState title="Aucun essayage" message="Les générations apparaîtront ici." icon={<Activity size={24} color={colors.accent} />} />
           )}
 
           <SectionTitle>Appels IA</SectionTitle>
           {aiUsage.data?.usage.length ? (
             aiUsage.data.usage.map((row) => (
-              <Card key={row.id}>
+              <Card key={row.id} style={{ gap: 4 }}>
                 <Txt variant="label">{row.kind} · {row.provider} {row.model ?? ''}</Txt>
                 <Txt variant="caption" color={row.status === 'failed' ? colors.danger : colors.textMuted}>
                   {row.status} · {((row.costCents ?? 0) / 100).toFixed(3)} {row.currency} · {formatDate(row.createdAt)}
@@ -693,9 +691,10 @@ export default function AdminScreen() {
               <Card key={payment.id}>
                 <Row style={{ justifyContent: 'space-between' }}>
                   <Txt variant="label">{payment.planId ?? '—'} · {payment.provider}</Txt>
-                  <Txt variant="label" color={payment.status === 'succeeded' ? colors.success : payment.status === 'failed' ? colors.danger : colors.textMuted}>
-                    {formatPrice(payment.amountCents, payment.currency)} · {payment.status}
-                  </Txt>
+                  <Badge
+                    label={`${formatPrice(payment.amountCents, payment.currency)} · ${payment.status}`}
+                    tone={payment.status === 'succeeded' ? 'success' : payment.status === 'failed' ? 'danger' : 'neutral'}
+                  />
                 </Row>
                 <Txt variant="caption" color={colors.textMuted}>{formatDate(payment.createdAt)}</Txt>
               </Card>
@@ -707,7 +706,7 @@ export default function AdminScreen() {
           <SectionTitle>Journal d’audit</SectionTitle>
           {audit.data?.audit.length ? (
             audit.data.audit.map((row) => (
-              <Card key={row.id}>
+              <Card key={row.id} style={{ gap: 2 }}>
                 <Txt variant="label">{row.action}</Txt>
                 <Txt variant="caption" color={colors.textMuted}>{row.targetType ?? '—'} {row.targetId ?? ''} · {formatDate(row.createdAt)}</Txt>
               </Card>

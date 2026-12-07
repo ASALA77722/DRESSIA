@@ -1,6 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { useRouter } from 'expo-router';
-import { Camera, ExternalLink, Heart, Search, SlidersHorizontal, X } from 'lucide-react-native';
+import { Camera, ExternalLink, Heart, Search, ShoppingBag, SlidersHorizontal, X } from 'lucide-react-native';
 import { useState } from 'react';
 import { Linking, Pressable, ScrollView, View } from 'react-native';
 import { apiRequest, errorMessage } from '@/api/client';
@@ -8,7 +8,7 @@ import { formatPrice, useApiQuery } from '@/api/hooks';
 import type { Catalog, Product, SearchResult } from '@/api/types';
 import { RemoteImage } from '@/components/garment';
 import { useToast } from '@/components/toast';
-import { Banner, Button, Card, Chip, EmptyState, Input, Loading, Row, Screen, Txt } from '@/components/ui';
+import { Badge, Banner, Button, Card, Chip, EmptyState, Input, Loading, PageHeader, Row, Screen, SegmentedControl, Txt } from '@/components/ui';
 import { pickImage, uploadImage } from '@/utils/picker';
 import { useTheme } from '@/theme/ThemeProvider';
 import { RADIUS, SPACING } from '@/theme/tokens';
@@ -98,35 +98,39 @@ export default function ShoppingScreen() {
 
   return (
     <Screen>
-      <Row style={{ justifyContent: 'space-between' }}>
-        <Txt variant="h1">Shopping</Txt>
-        <Row gap={SPACING.sm}>
-          <Chip label="Recherche" selected={segment === 'search'} onPress={() => setSegment('search')} />
-          <Chip label="Favoris" selected={segment === 'favorites'} onPress={() => setSegment('favorites')} />
-        </Row>
-      </Row>
+      <PageHeader eyebrow="SÉLECTION VÉRIFIÉE" title="Shopping" />
+
+      <SegmentedControl
+        value={segment}
+        onChange={setSegment}
+        options={[
+          { value: 'search', label: 'Recherche' },
+          { value: 'favorites', label: 'Favoris' },
+        ]}
+      />
 
       {segment === 'search' ? (
         <>
-          <Row gap={SPACING.sm}>
+          <Row gap={SPACING.sm} style={{ alignItems: 'center' }}>
             <Input
-              placeholder="Rechercher un article"
+              placeholder="Rechercher un article, une matière…"
               value={query}
               onChangeText={setQuery}
               onSubmitEditing={() => void search()}
               returnKeyType="search"
+              leftIcon={<Search size={16} color={colors.textMuted} />}
               style={{ flex: 1 }}
             />
             <Button label="Chercher" onPress={() => void search()} loading={loading} compact />
           </Row>
           <Row gap={SPACING.sm}>
-            <Button label="Par photo" variant="secondary" compact onPress={() => void searchByPhoto()} icon={<Camera size={16} color={colors.text} />} />
+            <Button label="Par photo" variant="secondary" compact onPress={() => void searchByPhoto()} icon={<Camera size={15} color={colors.text} />} />
             <Button
               label={showFilters ? 'Masquer les filtres' : 'Filtres'}
-              variant="ghost"
+              variant={showFilters ? 'secondary' : 'outline'}
               compact
               onPress={() => setShowFilters((v) => !v)}
-              icon={<SlidersHorizontal size={16} color={colors.text} />}
+              icon={<SlidersHorizontal size={15} color={colors.text} />}
             />
           </Row>
 
@@ -164,10 +168,13 @@ export default function ShoppingScreen() {
 
           {result ? (
             <>
-              <Card style={{ gap: 4 }}>
-                <Txt variant="label">Source : {result.source.name}</Txt>
+              <Card style={{ gap: 6 }}>
+                <Row style={{ justifyContent: 'space-between' }}>
+                  <Txt variant="label">Source : {result.source.name}</Txt>
+                  <Badge label={`${result.total} résultat${result.total > 1 ? 's' : ''}`} tone="accent" />
+                </Row>
                 <Txt variant="caption" color={colors.textMuted}>
-                  {result.total} résultat{result.total > 1 ? 's' : ''} pour « {result.query} ». {result.notice}
+                  Pour « {result.query} ». {result.notice}
                 </Txt>
                 {result.detected ? (
                   <Txt variant="caption" color={colors.textMuted}>
@@ -177,20 +184,20 @@ export default function ShoppingScreen() {
               </Card>
 
               {compared.length >= 2 ? (
-                <Card style={{ gap: SPACING.sm }}>
+                <Card variant="accent" style={{ gap: SPACING.sm }}>
                   <Row style={{ justifyContent: 'space-between' }}>
-                    <Txt variant="title">Comparaison</Txt>
-                    <Button label="Fermer" variant="ghost" compact onPress={() => setCompare([])} icon={<X size={16} color={colors.text} />} />
+                    <Txt variant="title">Comparaison ({compared.length})</Txt>
+                    <Button label="Fermer" variant="ghost" compact onPress={() => setCompare([])} icon={<X size={15} color={colors.textMuted} />} />
                   </Row>
                   <ScrollView horizontal showsHorizontalScrollIndicator={false}>
                     <View style={{ flexDirection: 'row', gap: SPACING.sm }}>
                       {compared.map((p) => {
                         const offer = p.offers[0];
                         return (
-                          <View key={p.id} style={{ width: 170, gap: 4 }}>
-                            <RemoteImage uri={p.imageUrl} style={{ width: 170, height: 200, borderRadius: RADIUS.sm }} />
+                          <View key={p.id} style={{ width: 170, gap: 5 }}>
+                            <RemoteImage uri={p.imageUrl} style={{ width: 170, height: 205, borderRadius: RADIUS.sm }} />
                             <Txt variant="label" numberOfLines={2}>{p.title}</Txt>
-                            <Txt variant="caption" color={colors.textMuted}>Prix : {formatPrice(offer?.priceCents, offer?.currency)}</Txt>
+                            <Txt variant="title" color={colors.accent}>{formatPrice(offer?.priceCents, offer?.currency)}</Txt>
                             <Txt variant="caption" color={colors.textMuted}>Livraison : {offer?.shippingCents != null ? formatPrice(offer.shippingCents, offer.currency) : 'à vérifier'}</Txt>
                             <Txt variant="caption" color={colors.textMuted}>Vendeur : {offer?.shopName ?? '—'}</Txt>
                             <Txt variant="caption" color={colors.textMuted}>Disponibilité : à vérifier sur le site</Txt>
@@ -207,25 +214,25 @@ export default function ShoppingScreen() {
                   const offer = product.offers[0];
                   return (
                     <Card key={product.id} style={{ gap: SPACING.sm }}>
-                      <Row style={{ alignItems: 'flex-start' }} gap={SPACING.sm}>
+                      <Row style={{ alignItems: 'flex-start' }} gap={SPACING.md}>
                         <Pressable onPress={() => router.push({ pathname: '/shopping/product', params: { id: product.id } })}>
                           <RemoteImage uri={product.imageUrl} style={{ width: 96, height: 128, borderRadius: RADIUS.sm }} />
                         </Pressable>
-                        <View style={{ flex: 1, gap: 4 }}>
+                        <View style={{ flex: 1, gap: 5 }}>
                           <Txt variant="title" numberOfLines={2}>{product.title}</Txt>
                           <Txt variant="h2">{formatPrice(offer?.priceCents, offer?.currency)}</Txt>
                           {offer?.previousPriceCents ? (
                             <Txt variant="caption" color={colors.textMuted}>Prix précédent : {formatPrice(offer.previousPriceCents, offer.currency)}</Txt>
                           ) : null}
                           <Txt variant="caption" color={colors.textMuted}>{offer?.shopName ?? product.source}</Txt>
-                          <Row gap={SPACING.sm} style={{ marginTop: 4 }}>
+                          <Row gap={SPACING.sm} style={{ marginTop: 6 }}>
                             <Button label="Comparer" variant={compare.includes(product.id) ? 'primary' : 'secondary'} compact onPress={() => toggleCompare(product.id)} />
                             <Pressable accessibilityRole="button" accessibilityLabel="Favori" onPress={() => void toggleFavorite(product)} style={{ padding: 6 }}>
-                              <Heart size={20} color={product.isFavorite ? colors.accent : colors.textMuted} fill={product.isFavorite ? colors.accent : 'transparent'} />
+                              <Heart size={19} color={product.isFavorite ? colors.accent : colors.textMuted} fill={product.isFavorite ? colors.accent : 'transparent'} />
                             </Pressable>
                             {offer ? (
                               <Pressable accessibilityRole="link" accessibilityLabel="Ouvrir l’offre officielle" onPress={() => void Linking.openURL(offer.offerUrl)} style={{ padding: 6 }}>
-                                <ExternalLink size={20} color={colors.text} />
+                                <ExternalLink size={19} color={colors.text} />
                               </Pressable>
                             ) : null}
                           </Row>
@@ -235,14 +242,14 @@ export default function ShoppingScreen() {
                   );
                 })
               ) : (
-                <EmptyState title="Aucun résultat" message="Aucune annonce ne correspond à cette recherche." icon={<Search size={28} color={colors.textMuted} />} />
+                <EmptyState title="Aucun résultat" message="Aucune annonce ne correspond à cette recherche." icon={<Search size={24} color={colors.accent} />} />
               )}
             </>
           ) : !loading && !error ? (
             <EmptyState
               title="Trouvez votre prochaine pièce"
               message="Recherchez par mot-clé ou à partir d’une photo. Les résultats proviennent uniquement de boutiques réellement connectées : aucun produit ni prix n’est inventé."
-              icon={<Search size={28} color={colors.textMuted} />}
+              icon={<ShoppingBag size={24} color={colors.accent} />}
             />
           ) : null}
         </>
@@ -253,13 +260,15 @@ export default function ShoppingScreen() {
           const offer = product.offers[0];
           return (
             <Card key={product.id}>
-              <Row style={{ alignItems: 'flex-start' }} gap={SPACING.sm}>
-                <RemoteImage uri={product.imageUrl} style={{ width: 80, height: 108, borderRadius: RADIUS.sm }} />
-                <View style={{ flex: 1, gap: 4 }}>
+              <Row style={{ alignItems: 'flex-start' }} gap={SPACING.md}>
+                <RemoteImage uri={product.imageUrl} style={{ width: 84, height: 112, borderRadius: RADIUS.sm }} />
+                <View style={{ flex: 1, gap: 5 }}>
                   <Txt variant="title" numberOfLines={2}>{product.title}</Txt>
-                  <Txt variant="label">{formatPrice(offer?.priceCents, offer?.currency)}</Txt>
-                  <Txt variant="caption" color={colors.textMuted}>Vérifié le {new Date(offer?.sourceVerifiedAt ?? Date.now()).toLocaleDateString('fr-FR')}</Txt>
-                  <Row gap={SPACING.sm}>
+                  <Txt variant="h2">{formatPrice(offer?.priceCents, offer?.currency)}</Txt>
+                  <Txt variant="caption" color={colors.textMuted}>
+                    Vérifié le {new Date(offer?.sourceVerifiedAt ?? Date.now()).toLocaleDateString('fr-FR')}
+                  </Txt>
+                  <Row gap={SPACING.sm} style={{ marginTop: 4 }}>
                     <Button label="Voir" variant="secondary" compact onPress={() => router.push({ pathname: '/shopping/product', params: { id: product.id } })} />
                     {offer ? <Button label="Offre officielle" variant="ghost" compact onPress={() => void Linking.openURL(offer.offerUrl)} /> : null}
                   </Row>
@@ -269,7 +278,11 @@ export default function ShoppingScreen() {
           );
         })
       ) : (
-        <EmptyState title="Aucun favori" message="Enregistrez les articles qui vous plaisent pour les retrouver ici." icon={<Heart size={28} color={colors.textMuted} />} />
+        <EmptyState
+          title="Aucun favori"
+          message="Enregistrez les articles qui vous plaisent pour les retrouver ici."
+          icon={<Heart size={24} color={colors.accent} />}
+        />
       )}
     </Screen>
   );

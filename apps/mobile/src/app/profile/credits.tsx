@@ -1,12 +1,13 @@
 import { useQueryClient } from '@tanstack/react-query';
 import * as WebBrowser from 'expo-web-browser';
+import { Coins, CreditCard } from 'lucide-react-native';
 import { useState } from 'react';
 import { Platform, View } from 'react-native';
 import { apiRequest, errorMessage } from '@/api/client';
 import { formatDate, formatPrice, useApiQuery } from '@/api/hooks';
 import type { Credits, LedgerEntry, Plan } from '@/api/types';
 import { useToast } from '@/components/toast';
-import { Banner, Button, Card, Chip, Loading, Row, Screen, SectionTitle, Txt } from '@/components/ui';
+import { Badge, Banner, Button, Card, EmptyState, Eyebrow, Loading, PageHeader, Row, Screen, SectionTitle, Txt } from '@/components/ui';
 import { useAuth } from '@/store/auth';
 import { useTheme } from '@/theme/ThemeProvider';
 import { SPACING } from '@/theme/tokens';
@@ -69,7 +70,6 @@ export default function CreditsScreen() {
     try {
       const res = await apiRequest<{ url: string }>('/billing/checkout', { method: 'POST', body: { planId: plan.id, idempotencyKey: makeUuid() } });
       await WebBrowser.openBrowserAsync(res.url);
-      // Le paiement est confirmé par le webhook du prestataire : on relit l'état côté serveur.
       await Promise.all([credits.refetch(), payments.refetch(), subscription.refetch(), refresh()]);
       void queryClient.invalidateQueries({ queryKey: ['home'] });
     } catch (err) {
@@ -83,16 +83,20 @@ export default function CreditsScreen() {
 
   return (
     <Screen>
-      <Card style={{ gap: 6 }}>
-        <Txt variant="caption" color={colors.textMuted}>SOLDE</Txt>
-        <Txt variant="display">{credits.data?.balance ?? 0} crédit{(credits.data?.balance ?? 0) > 1 ? 's' : ''}</Txt>
+      <PageHeader eyebrow="ABONNEMENT & SOLDE" title="Crédits et offres" />
+
+      <Card variant="accent" style={{ gap: 10, padding: 20 }}>
+        <Eyebrow>SOLDE ACTUEL</Eyebrow>
+        <Txt variant="display">
+          {credits.data?.balance ?? 0} crédit{(credits.data?.balance ?? 0) > 1 ? 's' : ''}
+        </Txt>
         <Txt variant="caption" color={colors.textMuted}>
           {credits.data?.held ? `${credits.data.held} crédit(s) réservé(s) par un essayage en cours · ` : ''}
           {credits.data?.available ?? 0} disponible(s)
         </Txt>
-        <Row gap={SPACING.sm} style={{ marginTop: 6 }}>
-          <Chip label={user?.plan === 'premium' ? 'Premium' : 'Offre gratuite'} selected />
-          {subscription.data?.planExpiresAt ? <Chip label={`Échéance : ${formatDate(subscription.data.planExpiresAt)}`} /> : null}
+        <Row gap={SPACING.sm} style={{ marginTop: 4, flexWrap: 'wrap' }}>
+          <Badge label={user?.plan === 'premium' ? 'Premium' : 'Offre gratuite'} tone="accent" />
+          {subscription.data?.planExpiresAt ? <Badge label={`Échéance : ${formatDate(subscription.data.planExpiresAt)}`} /> : null}
         </Row>
       </Card>
 
@@ -100,10 +104,13 @@ export default function CreditsScreen() {
 
       <SectionTitle>Offres disponibles</SectionTitle>
       {(plans.data?.plans ?? []).map((plan) => (
-        <Card key={plan.id} style={{ gap: 6 }}>
-          <Row style={{ justifyContent: 'space-between' }}>
+        <Card key={plan.id} style={{ gap: 10 }}>
+          <Row style={{ justifyContent: 'space-between', alignItems: 'baseline' }}>
             <Txt variant="title">{plan.name}</Txt>
-            <Txt variant="h2">{formatPrice(plan.priceCents, plan.currency)}{plan.interval ? ` / ${intervalLabel(plan.interval)}` : ''}</Txt>
+            <Txt variant="h2">
+              {formatPrice(plan.priceCents, plan.currency)}
+              {plan.interval ? ` / ${intervalLabel(plan.interval)}` : ''}
+            </Txt>
           </Row>
           <Txt variant="body" color={colors.textMuted}>{plan.features.join(' · ')}</Txt>
           {plan.isHypothesis ? <Txt variant="caption" color={colors.warning}>Hypothèse de tarif : à valider avant commercialisation.</Txt> : null}
@@ -126,10 +133,13 @@ export default function CreditsScreen() {
             Ces offres ne sont pas activées : elles ne peuvent pas être achetées. Les tarifs indiqués sont des hypothèses de travail.
           </Txt>
           {plans.data.upcoming.map((plan) => (
-            <Card key={plan.id} style={{ gap: 4, opacity: 0.8 }}>
+            <Card key={plan.id} style={{ gap: 6, opacity: 0.78 }}>
               <Row style={{ justifyContent: 'space-between' }}>
                 <Txt variant="title">{plan.name}</Txt>
-                <Txt variant="label">{formatPrice(plan.priceCents, plan.currency)}{plan.interval ? ` / ${intervalLabel(plan.interval)}` : ''}</Txt>
+                <Txt variant="label">
+                  {formatPrice(plan.priceCents, plan.currency)}
+                  {plan.interval ? ` / ${intervalLabel(plan.interval)}` : ''}
+                </Txt>
               </Row>
               <Txt variant="caption" color={colors.textMuted}>{plan.features.join(' · ')}</Txt>
               <Txt variant="caption" color={colors.warning}>{plan.isHypothesis ? 'Hypothèse non validée · non disponible' : 'Non disponible'}</Txt>
@@ -143,16 +153,20 @@ export default function CreditsScreen() {
         credits.data.history.map((entry) => (
           <Card key={entry.id}>
             <Row style={{ justifyContent: 'space-between' }}>
-              <View style={{ flex: 1 }}>
+              <View style={{ flex: 1, gap: 2 }}>
                 <Txt variant="label">{REASON_LABELS[entry.reason] ?? entry.reason}</Txt>
                 <Txt variant="caption" color={colors.textMuted}>{entry.description ?? formatDate(entry.createdAt)}</Txt>
               </View>
-              <Txt variant="title" color={entry.delta >= 0 ? colors.success : colors.text}>{entry.delta > 0 ? `+${entry.delta}` : entry.delta}</Txt>
+              <Badge label={entry.delta > 0 ? `+${entry.delta}` : String(entry.delta)} tone={entry.delta >= 0 ? 'success' : 'neutral'} />
             </Row>
           </Card>
         ))
       ) : (
-        <Card><Txt variant="body" color={colors.textMuted}>Aucun mouvement de crédits.</Txt></Card>
+        <EmptyState
+          title="Aucun mouvement"
+          message="Vos attributions et consommations de crédits apparaîtront ici."
+          icon={<Coins size={24} color={colors.accent} />}
+        />
       )}
 
       <SectionTitle>Paiements</SectionTitle>
@@ -160,18 +174,23 @@ export default function CreditsScreen() {
         payments.data.payments.map((payment) => (
           <Card key={payment.id}>
             <Row style={{ justifyContent: 'space-between' }}>
-              <View style={{ flex: 1 }}>
+              <View style={{ flex: 1, gap: 2 }}>
                 <Txt variant="label">{payment.planId}</Txt>
                 <Txt variant="caption" color={colors.textMuted}>{payment.provider} · {formatDate(payment.createdAt)}</Txt>
               </View>
-              <Txt variant="label" color={payment.status === 'succeeded' ? colors.success : payment.status === 'failed' ? colors.danger : colors.textMuted}>
-                {formatPrice(payment.amountCents, payment.currency)} · {STATUS_LABELS[payment.status] ?? payment.status}
-              </Txt>
+              <Badge
+                label={`${formatPrice(payment.amountCents, payment.currency)} · ${STATUS_LABELS[payment.status] ?? payment.status}`}
+                tone={payment.status === 'succeeded' ? 'success' : payment.status === 'failed' ? 'danger' : 'neutral'}
+              />
             </Row>
           </Card>
         ))
       ) : (
-        <Card><Txt variant="body" color={colors.textMuted}>Aucun paiement enregistré.</Txt></Card>
+        <EmptyState
+          title="Aucun paiement enregistré"
+          message="Votre historique de facturation reste vide tant qu’aucun achat n’a été effectué."
+          icon={<CreditCard size={24} color={colors.accent} />}
+        />
       )}
     </Screen>
   );

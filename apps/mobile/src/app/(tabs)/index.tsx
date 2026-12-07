@@ -1,15 +1,15 @@
 import { useRouter } from 'expo-router';
 import { ArrowRight, Plus, Shirt, Sparkles, WandSparkles } from 'lucide-react-native';
-import { Pressable, RefreshControl, ScrollView, View } from 'react-native';
+import { Pressable, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 import { apiRequest, errorMessage } from '@/api/client';
 import { useApiQuery } from '@/api/hooks';
 import type { HomeData, Outfit, Proposal } from '@/api/types';
 import { GarmentCard, ProposalCard, RemoteImage, SimulatedBadge } from '@/components/garment';
 import { useToast } from '@/components/toast';
-import { Banner, Button, Card, EmptyState, LinkButton, Loading, Row, Screen, SectionTitle, Txt } from '@/components/ui';
+import { Badge, Banner, Button, Card, EmptyState, Eyebrow, LinkButton, Loading, PageHeader, Row, Screen, SectionTitle, Txt } from '@/components/ui';
 import { useAuth } from '@/store/auth';
 import { useTheme } from '@/theme/ThemeProvider';
-import { SPACING } from '@/theme/tokens';
+import { RADIUS, SPACING } from '@/theme/tokens';
 import { useCategoryLabel } from '@/utils/labels';
 
 export default function HomeScreen() {
@@ -49,27 +49,38 @@ export default function HomeScreen() {
     );
   }
 
-  const quotaText = data.quota.remaining > 0
-    ? `${data.quota.remaining} essai${data.quota.remaining > 1 ? 's' : ''} inclus ce mois-ci`
-    : `${data.credits.available} crédit${data.credits.available > 1 ? 's' : ''} disponible${data.credits.available > 1 ? 's' : ''}`;
+  const quotaText =
+    data.quota.remaining > 0
+      ? `${data.quota.remaining} essai${data.quota.remaining > 1 ? 's' : ''} inclus ce mois-ci`
+      : `${data.credits.available} crédit${data.credits.available > 1 ? 's' : ''} disponible${data.credits.available > 1 ? 's' : ''}`;
 
   return (
     <Screen refreshControl={<RefreshControl refreshing={isRefetching} onRefresh={() => void refetch()} tintColor={colors.accent} />}>
-      <View style={{ gap: 2 }}>
-        <Txt variant="caption" color={colors.textMuted}>{data.brand.toUpperCase()}</Txt>
-        <Txt variant="display">Bonjour, {user?.displayName || 'vous'}</Txt>
-      </View>
+      <PageHeader
+        eyebrow={`${data.brand.toUpperCase()} · ATELIER`}
+        title={`Bonjour, ${user?.displayName || 'vous'}`}
+        right={<Badge label={quotaText} tone="accent" />}
+      />
 
-      <Card style={{ gap: SPACING.md, padding: SPACING.lg }}>
-        <Txt variant="h1">Essayez un vêtement</Txt>
+      <Card variant="accent" style={styles.heroCard}>
+        <Row style={{ justifyContent: 'space-between', alignItems: 'flex-start' }}>
+          <View style={{ flex: 1, gap: 6 }}>
+            <Eyebrow>STUDIO D’ESSAYAGE</Eyebrow>
+            <Txt variant="h1">Essayez un vêtement</Txt>
+          </View>
+          <View style={[styles.heroIcon, { backgroundColor: colors.accentSoft, borderColor: colors.accentBorder }]}>
+            <WandSparkles size={20} color={colors.accent} />
+          </View>
+        </Row>
         <Txt variant="body" color={colors.textMuted}>
           Choisissez une photo de vous et un ou plusieurs vêtements de votre dressing : l’IA génère un essayage réaliste.
         </Txt>
         {data.quickActions.tryon.available ? (
-          <>
-            <Button label="Essayer un vêtement" onPress={() => router.push('/tryon')} icon={<WandSparkles size={18} color={colors.onAccent} />} />
-            <Txt variant="caption" color={colors.textMuted}>{quotaText}</Txt>
-          </>
+          <Button
+            label="Essayer un vêtement"
+            onPress={() => router.push('/tryon')}
+            icon={<WandSparkles size={17} color={colors.onAccent} />}
+          />
         ) : (
           <Banner
             tone="warning"
@@ -80,15 +91,28 @@ export default function HomeScreen() {
       </Card>
 
       <Row gap={SPACING.sm}>
-        <Button label="Mon dressing" variant="secondary" onPress={() => router.push('/(tabs)/dressing')} icon={<Shirt size={18} color={colors.text} />} style={{ flex: 1 }} />
-        <Button
-          label="Styliste IA"
-          variant="secondary"
-          onPress={() => router.push('/stylist')}
-          icon={<Sparkles size={18} color={colors.text} />}
-          style={{ flex: 1 }}
-          disabled={!data.quickActions.stylist.available}
-        />
+        <Card onPress={() => router.push('/(tabs)/dressing')} style={styles.quickTile}>
+          <View style={[styles.tileMedallion, { backgroundColor: colors.accentSoft, borderColor: colors.accentBorder }]}>
+            <Shirt size={18} color={colors.accent} />
+          </View>
+          <View style={{ gap: 2 }}>
+            <Txt variant="title">Mon dressing</Txt>
+            <Txt variant="caption" color={colors.textMuted}>Pièces et tenues</Txt>
+          </View>
+        </Card>
+
+        <Card
+          onPress={data.quickActions.stylist.available ? () => router.push('/stylist') : undefined}
+          style={[styles.quickTile, !data.quickActions.stylist.available && { opacity: 0.5 }]}
+        >
+          <View style={[styles.tileMedallion, { backgroundColor: colors.accentSoft, borderColor: colors.accentBorder }]}>
+            <Sparkles size={18} color={colors.accent} />
+          </View>
+          <View style={{ gap: 2 }}>
+            <Txt variant="title">Styliste IA</Txt>
+            <Txt variant="caption" color={colors.textMuted}>Idées sur mesure</Txt>
+          </View>
+        </Card>
       </Row>
 
       <SectionTitle>Suggestions de tenues</SectionTitle>
@@ -102,7 +126,7 @@ export default function HomeScreen() {
           message={data.suggestions.reason ?? 'Ajoutez quelques vêtements pour recevoir des idées de tenues.'}
           actionLabel="Ajouter un vêtement"
           onAction={() => router.push('/wardrobe/add')}
-          icon={<Plus size={28} color={colors.textMuted} />}
+          icon={<Plus size={24} color={colors.accent} />}
         />
       )}
 
@@ -112,19 +136,32 @@ export default function HomeScreen() {
           {data.recentTryons
             .filter((j) => j.resultUrl)
             .map((job) => (
-              <Pressable key={job.id} onPress={() => router.push({ pathname: '/tryon/[id]', params: { id: job.id } })} style={{ width: 132, gap: 6 }}>
+              <Pressable
+                key={job.id}
+                onPress={() => router.push({ pathname: '/tryon/[id]', params: { id: job.id } })}
+                style={({ pressed }) => [
+                  styles.tryonTile,
+                  { backgroundColor: colors.surface, borderColor: colors.border, opacity: pressed ? 0.88 : 1 },
+                ]}
+              >
                 <View>
-                  <RemoteImage uri={job.resultUrl} style={{ width: 132, height: 176, borderRadius: 16 }} />
+                  <RemoteImage uri={job.resultUrl} style={{ width: 138, height: 184 }} />
                   {job.simulated ? <SimulatedBadge /> : null}
                 </View>
-                <Txt variant="caption" color={colors.textMuted} numberOfLines={1}>{job.garments.map((g) => g.name).join(' + ')}</Txt>
+                <View style={{ padding: 10 }}>
+                  <Txt variant="caption" color={colors.textMuted} numberOfLines={1}>
+                    {job.garments.map((g) => g.name).join(' + ')}
+                  </Txt>
+                </View>
               </Pressable>
             ))}
         </ScrollView>
       ) : (
-        <Card>
-          <Txt variant="body" color={colors.textMuted}>Vos essayages enregistrés apparaîtront ici.</Txt>
-        </Card>
+        <EmptyState
+          title="Aucun essayage récent"
+          message="Vos essayages enregistrés apparaîtront ici en accès direct."
+          icon={<WandSparkles size={24} color={colors.accent} />}
+        />
       )}
 
       {data.recommendations.enabled && data.recommendations.items.length ? (
@@ -137,7 +174,13 @@ export default function HomeScreen() {
               {item.garments.length ? (
                 <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: SPACING.sm }}>
                   {item.garments.map((g) => (
-                    <GarmentCard key={g.id} garment={g} width={104} categoryLabel={categoryLabel(g.category)} onPress={() => router.push({ pathname: '/wardrobe/[id]', params: { id: g.id } })} />
+                    <GarmentCard
+                      key={g.id}
+                      garment={g}
+                      width={116}
+                      categoryLabel={categoryLabel(g.category)}
+                      onPress={() => router.push({ pathname: '/wardrobe/[id]', params: { id: g.id } })}
+                    />
                   ))}
                 </ScrollView>
               ) : null}
@@ -146,9 +189,11 @@ export default function HomeScreen() {
                   label={item.action === 'add_garment' ? 'Ajouter une pièce' : 'Voir'}
                   variant="ghost"
                   compact
-                  icon={<ArrowRight size={16} color={colors.accent} />}
+                  icon={<ArrowRight size={15} color={colors.accent} />}
                   onPress={() =>
-                    item.action === 'add_garment' ? router.push('/wardrobe/add') : router.push({ pathname: '/wardrobe/[id]', params: { id: item.garmentIds[0] ?? '' } })
+                    item.action === 'add_garment'
+                      ? router.push('/wardrobe/add')
+                      : router.push({ pathname: '/wardrobe/[id]', params: { id: item.garmentIds[0] ?? '' } })
                   }
                 />
               </Row>
@@ -161,14 +206,58 @@ export default function HomeScreen() {
       {data.recentGarments.length ? (
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: SPACING.sm }}>
           {data.recentGarments.map((g) => (
-            <GarmentCard key={g.id} garment={g} width={112} categoryLabel={categoryLabel(g.category)} onPress={() => router.push({ pathname: '/wardrobe/[id]', params: { id: g.id } })} />
+            <GarmentCard
+              key={g.id}
+              garment={g}
+              width={126}
+              categoryLabel={categoryLabel(g.category)}
+              onPress={() => router.push({ pathname: '/wardrobe/[id]', params: { id: g.id } })}
+            />
           ))}
         </ScrollView>
       ) : (
-        <Card>
-          <Txt variant="body" color={colors.textMuted}>Votre dressing est vide. Ajoutez votre premier vêtement.</Txt>
-        </Card>
+        <EmptyState
+          title="Votre dressing est prêt"
+          message="Ajoutez votre premier vêtement pour activer les suggestions personnalisées."
+          actionLabel="Ajouter un vêtement"
+          onAction={() => router.push('/wardrobe/add')}
+          icon={<Shirt size={24} color={colors.accent} />}
+        />
       )}
     </Screen>
   );
 }
+
+const styles = StyleSheet.create({
+  heroCard: {
+    padding: 20,
+    gap: 14,
+  },
+  heroIcon: {
+    width: 42,
+    height: 42,
+    borderRadius: 21,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  quickTile: {
+    flex: 1,
+    padding: 16,
+    gap: 12,
+  },
+  tileMedallion: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  tryonTile: {
+    width: 138,
+    borderWidth: 1,
+    borderRadius: RADIUS.md,
+    overflow: 'hidden',
+  },
+});

@@ -5,12 +5,12 @@ export interface AccentDef {
 }
 
 export const ACCENTS: AccentDef[] = [
-  { slug: 'safran', label: 'Safran', hex: '#D99B26' },
-  { slug: 'terracotta', label: 'Terracotta', hex: '#C0603A' },
-  { slug: 'sauge', label: 'Sauge', hex: '#6F8F72' },
-  { slug: 'encre', label: 'Encre', hex: '#2B3A67' },
-  { slug: 'prune', label: 'Prune', hex: '#6A3D6E' },
-  { slug: 'rose', label: 'Rose poudré', hex: '#D98FA3' },
+  { slug: 'rose', label: 'Rose couture', hex: '#DF8EA2' },
+  { slug: 'champagne', label: 'Champagne', hex: '#CBB28C' },
+  { slug: 'perle', label: 'Perle', hex: '#D6D2CC' },
+  { slug: 'prune', label: 'Prune', hex: '#9D6B9E' },
+  { slug: 'sauge', label: 'Sauge', hex: '#7A9E84' },
+  { slug: 'encre', label: 'Encre', hex: '#6B82B8' },
 ];
 
 export type ThemeMode = 'system' | 'light' | 'dark';
@@ -19,11 +19,15 @@ export interface Palette {
   background: string;
   surface: string;
   surfaceAlt: string;
+  surfaceElevated: string;
   border: string;
+  borderSubtle: string;
   text: string;
   textMuted: string;
+  textSubtle: string;
   accent: string;
   accentSoft: string;
+  accentBorder: string;
   onAccent: string;
   danger: string;
   success: string;
@@ -32,29 +36,35 @@ export interface Palette {
 }
 
 const LIGHT = {
-  background: '#FAF8F5',
+  background: '#F7F5F2',
   surface: '#FFFFFF',
-  surfaceAlt: '#F1EDE6',
-  border: '#E6E0D6',
-  text: '#1C1B19',
-  textMuted: '#6E6A63',
-  danger: '#B4322A',
-  success: '#2E7D5B',
-  warning: '#9A6514',
-  overlay: 'rgba(28, 27, 25, 0.45)',
+  surfaceAlt: '#EFECE7',
+  surfaceElevated: '#F4F1EC',
+  border: '#E4DFD7',
+  borderSubtle: 'rgba(20, 19, 22, 0.06)',
+  text: '#141316',
+  textMuted: '#6A6670',
+  textSubtle: '#8F8A96',
+  danger: '#B9404B',
+  success: '#2E7D5E',
+  warning: '#8E6D45',
+  overlay: 'rgba(20, 19, 22, 0.5)',
 };
 
 const DARK = {
-  background: '#121110',
-  surface: '#1B1A18',
-  surfaceAlt: '#262421',
-  border: '#33302B',
-  text: '#F5F2EC',
-  textMuted: '#A39E95',
-  danger: '#E06C63',
-  success: '#6FCF9F',
-  warning: '#E0B15A',
-  overlay: 'rgba(0, 0, 0, 0.6)',
+  background: '#0A0A0D',
+  surface: '#131318',
+  surfaceAlt: '#1C1C24',
+  surfaceElevated: '#23232D',
+  border: '#262631',
+  borderSubtle: 'rgba(255, 255, 255, 0.06)',
+  text: '#F6F4F0',
+  textMuted: '#9894A2',
+  textSubtle: '#6E6A78',
+  danger: '#E06C75',
+  success: '#63B995',
+  warning: '#C9A87C',
+  overlay: 'rgba(5, 5, 8, 0.72)',
 };
 
 function luminance(hex: string): number {
@@ -66,22 +76,26 @@ function luminance(hex: string): number {
 
 export function buildPalette(mode: 'light' | 'dark', accentSlug: string): Palette {
   const base = mode === 'dark' ? DARK : LIGHT;
-  const accent = ACCENTS.find((a) => a.slug === accentSlug)?.hex ?? ACCENTS[0]!.hex;
+  const normalizedSlug = accentSlug === 'safran' || accentSlug === 'terracotta' ? 'rose' : accentSlug;
+  const accent = ACCENTS.find((a) => a.slug === normalizedSlug)?.hex ?? ACCENTS[0]!.hex;
   return {
     ...base,
     accent,
-    accentSoft: `${accent}22`,
-    onAccent: luminance(accent) > 0.5 ? '#1C1B19' : '#FFFFFF',
+    accentSoft: `${accent}1F`,
+    accentBorder: `${accent}4D`,
+    onAccent: luminance(accent) > 0.45 ? '#0E0D11' : '#F8F6F3',
   };
 }
 
 export const FONTS = {
   display: 'InstrumentSerif_400Regular',
+  displayItalic: 'InstrumentSerif_400Regular_Italic',
+  light: 'Manrope_300Light',
   body: 'Manrope_400Regular',
   medium: 'Manrope_500Medium',
   semibold: 'Manrope_600SemiBold',
   bold: 'Manrope_700Bold',
 } as const;
 
-export const RADIUS = { sm: 10, md: 16, lg: 24, pill: 999 } as const;
+export const RADIUS = { sm: 12, md: 16, lg: 22, xl: 28, pill: 999 } as const;
 export const SPACING = { xs: 6, sm: 10, md: 16, lg: 24, xl: 32 } as const;

@@ -1,5 +1,11 @@
-import { InstrumentSerif_400Regular } from '@expo-google-fonts/instrument-serif';
-import { Manrope_400Regular, Manrope_500Medium, Manrope_600SemiBold, Manrope_700Bold } from '@expo-google-fonts/manrope';
+import { InstrumentSerif_400Regular, InstrumentSerif_400Regular_Italic } from '@expo-google-fonts/instrument-serif';
+import {
+  Manrope_300Light,
+  Manrope_400Regular,
+  Manrope_500Medium,
+  Manrope_600SemiBold,
+  Manrope_700Bold,
+} from '@expo-google-fonts/manrope';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useFonts } from 'expo-font';
 import { Redirect, Stack, useSegments } from 'expo-router';
@@ -34,9 +40,10 @@ function RootNavigator() {
         screenOptions={{
           headerStyle: { backgroundColor: colors.background },
           headerTintColor: colors.text,
-          headerTitleStyle: { fontFamily: FONTS.semibold, fontSize: 17 },
+          headerTitleStyle: { fontFamily: FONTS.semibold, fontSize: 16 },
           headerShadowVisible: false,
           headerBackTitle: 'Retour',
+          animation: 'fade_from_bottom',
           contentStyle: { backgroundColor: colors.background },
         }}
       >
@@ -46,9 +53,9 @@ function RootNavigator() {
         <Stack.Screen name="tryon/index" options={{ title: 'Essayage virtuel' }} />
         <Stack.Screen name="tryon/[id]" options={{ title: 'Résultat' }} />
         <Stack.Screen name="tryon/compare" options={{ title: 'Comparer' }} />
-        <Stack.Screen name="stylist" options={{ title: 'Styliste' }} />
-        <Stack.Screen name="wardrobe/add" options={{ title: 'Ajouter un vêtement' }} />
-        <Stack.Screen name="wardrobe/[id]" options={{ title: 'Vêtement' }} />
+        <Stack.Screen name="stylist" options={{ title: 'Styliste IA' }} />
+        <Stack.Screen name="wardrobe/add" options={{ title: 'Ajouter une pièce' }} />
+        <Stack.Screen name="wardrobe/[id]" options={{ title: 'Fiche vêtement' }} />
         <Stack.Screen name="wardrobe/outfit-new" options={{ title: 'Composer une tenue' }} />
         <Stack.Screen name="wardrobe/categories" options={{ title: 'Catégories personnalisées' }} />
         <Stack.Screen name="shopping/product" options={{ title: 'Produit' }} />
@@ -73,6 +80,8 @@ export default function RootLayout() {
   );
   const [fontsLoaded] = useFonts({
     InstrumentSerif_400Regular,
+    InstrumentSerif_400Regular_Italic,
+    Manrope_300Light,
     Manrope_400Regular,
     Manrope_500Medium,
     Manrope_600SemiBold,
@@ -86,7 +95,7 @@ export default function RootLayout() {
   if (!fontsLoaded) return null;
 
   return (
-    <GestureHandlerRootView style={{ flex: 1 }}>
+    <GestureHandlerRootView style={{ flex: 1, backgroundColor: '#0A0A0D' }}>
       <SafeAreaProvider>
         <QueryClientProvider client={queryClient}>
           <ThemeProvider>

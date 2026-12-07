@@ -9,7 +9,7 @@ import { formatDate, useApiQuery } from '@/api/hooks';
 import type { TryOnJob, TryOnStatus } from '@/api/types';
 import { RemoteImage } from '@/components/garment';
 import { useToast } from '@/components/toast';
-import { Banner, Button, Card, EmptyState, Loading, Row, Screen, Txt } from '@/components/ui';
+import { Badge, Banner, Button, Card, EmptyState, Loading, Row, Screen, Txt } from '@/components/ui';
 import { useTheme } from '@/theme/ThemeProvider';
 import { RADIUS, SPACING } from '@/theme/tokens';
 import { confirmDialog } from '@/utils/dialog';
@@ -25,7 +25,6 @@ export default function TryOnResultScreen() {
   const [retrying, setRetrying] = useState(false);
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
-  // Une fois l'essayage supprimé, la fiche n'est plus interrogée : le serveur renverrait 404.
   const [deleted, setDeleted] = useState(false);
   const notified = useRef<string | null>(null);
 
@@ -36,7 +35,6 @@ export default function TryOnResultScreen() {
       return s === 'queued' || s === 'processing' ? 3000 : false;
     },
   });
-  // État du service : fournisseur qui traitera une relance, coût par appel, verrou et plafond de dépense.
   const status = useApiQuery<TryOnStatus>(['tryon', 'status'], '/tryon/status');
   const job = query.data?.job;
 
@@ -53,7 +51,6 @@ export default function TryOnResultScreen() {
 
   async function retry() {
     if (!job) return;
-    // Une relance est un nouvel envoi : elle exige la même confirmation explicite que le premier lancement.
     const provider = status.data?.providers.find((p) => p.provider === job.provider) ?? status.data?.providers[0];
     const calls = Math.max(1, provider?.multiGarment ? 1 : job.garments.length);
     const confirmation = retryConfirmation({
@@ -119,31 +116,32 @@ export default function TryOnResultScreen() {
   }
 
   const pending = job.status === 'queued' || job.status === 'processing';
-  // La relance est impossible si le service n'accepte plus d'appel ou si la photo utilisée a été supprimée.
-  // Tant que l'état du service n'est pas connu, le bouton reste disponible (le serveur tranchera).
   const statusLoaded = status.isSuccess;
   const canRetry = !statusLoaded || (status.data?.available === true && job.personUrl !== null);
 
   return (
     <Screen>
-      <Card style={{ gap: SPACING.sm, alignItems: 'center' }}>
+      <Card style={{ gap: SPACING.sm, alignItems: 'center', padding: 14 }}>
         {job.resultUrl ? (
           <RemoteImage uri={job.resultUrl} style={{ width: '100%', aspectRatio: 3 / 4, borderRadius: RADIUS.md }} />
         ) : (
-          <Row gap={SPACING.sm}>
+          <Row gap={SPACING.md}>
             <RemoteImage uri={job.personUrl} style={{ width: 140, height: 186, borderRadius: RADIUS.sm }} />
             {pending ? (
               <View style={{ alignItems: 'center', gap: 8, flex: 1 }}>
                 <ActivityIndicator color={colors.accent} />
                 <Txt variant="body" color={colors.textMuted}>{JOB_STATUS_LABELS[job.status]}…</Txt>
-                <Txt variant="caption" color={colors.textMuted}>Vous pouvez quitter cet écran : le résultat sera conservé.</Txt>
+                <Txt variant="caption" color={colors.textMuted} style={{ textAlign: 'center' }}>
+                  Vous pouvez quitter cet écran : le résultat sera conservé.
+                </Txt>
               </View>
             ) : null}
           </Row>
         )}
-        <Txt variant="label" color={job.status === 'failed' ? colors.danger : job.status === 'succeeded' ? colors.success : colors.textMuted}>
-          {JOB_STATUS_LABELS[job.status]}
-        </Txt>
+        <Badge
+          label={JOB_STATUS_LABELS[job.status]}
+          tone={job.status === 'failed' ? 'danger' : job.status === 'succeeded' ? 'success' : 'neutral'}
+        />
       </Card>
 
       {job.simulated ? (
@@ -164,18 +162,18 @@ export default function TryOnResultScreen() {
 
       {job.status === 'succeeded' ? (
         <Row gap={SPACING.sm} style={{ flexWrap: 'wrap' }}>
-          <Button label="Enregistrer" onPress={() => void save()} loading={saving} icon={<Download size={18} color={colors.onAccent} />} style={{ flex: 1 }} />
+          <Button label="Enregistrer" onPress={() => void save()} loading={saving} icon={<Download size={17} color={colors.onAccent} />} style={{ flex: 1 }} />
           <Button
             label="Comparer"
             variant="secondary"
             onPress={() => router.push({ pathname: '/tryon/compare', params: { a: job.id } })}
-            icon={<Columns2 size={18} color={colors.text} />}
+            icon={<Columns2 size={17} color={colors.text} />}
             style={{ flex: 1 }}
           />
         </Row>
       ) : null}
 
-      <Button label="Relancer" variant="secondary" onPress={() => void retry()} loading={retrying} disabled={pending || !canRetry} icon={<RefreshCw size={18} color={colors.text} />} />
+      <Button label="Relancer" variant="secondary" onPress={() => void retry()} loading={retrying} disabled={pending || !canRetry} icon={<RefreshCw size={17} color={colors.text} />} />
       {!pending && statusLoaded && !canRetry ? (
         <Txt variant="caption" color={colors.textMuted}>
           {job.personUrl === null
@@ -184,7 +182,7 @@ export default function TryOnResultScreen() {
         </Txt>
       ) : null}
       {!pending ? (
-        <Button label="Supprimer" variant="danger" onPress={() => void remove()} loading={deleting} icon={<Trash2 size={18} color="#FFFFFF" />} />
+        <Button label="Supprimer" variant="danger" onPress={() => void remove()} loading={deleting} icon={<Trash2 size={17} color="#FFFFFF" />} />
       ) : null}
 
       <Card style={{ gap: 6 }}>
