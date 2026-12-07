@@ -269,31 +269,56 @@ export interface SearchResult {
 }
 
 export interface ChannelEconomics {
-  grossCents: number;
-  vatCents: number;
-  netExVatCents: number;
   paymentFeeCents: number;
-  fashnCostEurCents: number;
-  storageCostEurCents: number;
   contributionMarginCents: number;
-  contributionMarginPct: number;
+  contributionMarginPctOfExVat: number;
+  marginAfterUserFreeTrialCents: number;
 }
 
 export interface PackEconomics {
-  planId: string;
+  id?: string;
+  planId?: string;
   name: string;
   credits: number;
   priceCents: number;
   currency: string;
   pricePerTryonCents: number;
   savingsVsBasePct: number;
+  savingsVsBaseCents?: number;
   isBestValue: boolean;
+  exVatCents?: number;
+  vatCents?: number;
   channels: {
     webStripe: ChannelEconomics;
     iosSmallBusiness15: ChannelEconomics;
     iosStandardEu26: ChannelEconomics;
   };
   disclaimer: string;
+}
+
+export interface SubscriptionEconomics {
+  planId: string;
+  name: string;
+  priceCents: number;
+  includedGenerations: number;
+  exVatCents: number;
+  vatCents: number;
+  scenarios: Array<{
+    scenario: string;
+    label: string;
+    fashnCreditsUsed: number;
+    fashnCostUsdCents: number;
+    fashnCostEurCents: number;
+    storageCostEurCents: number;
+    stylistCostEurCents: number;
+    totalVariableCostEurCents: number;
+    channels: {
+      webStripe: { paymentFeeCents: number; contributionMarginCents: number; contributionMarginPctOfExVat: number };
+      iosSmallBusiness15: { paymentFeeCents: number; contributionMarginCents: number; contributionMarginPctOfExVat: number };
+      iosStandardEu26: { paymentFeeCents: number; contributionMarginCents: number; contributionMarginPctOfExVat: number };
+    };
+  }>;
+  recommendation: string;
 }
 
 export interface Plan {

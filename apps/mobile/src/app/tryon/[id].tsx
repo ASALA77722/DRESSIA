@@ -194,7 +194,7 @@ export default function TryOnResultScreen() {
         </Txt>
         {job.status === 'succeeded' ? (
           <Txt variant="caption" color={colors.textMuted}>
-            {job.usedFreeQuota ? 'Essai inclus dans votre quota mensuel.' : job.creditsCharged ? `${job.creditsCharged} crédit${job.creditsCharged > 1 ? 's' : ''} débité${job.creditsCharged > 1 ? 's' : ''}.` : 'Aucun crédit débité.'}
+            {job.usedFreeQuota ? 'Inclus dans vos 3 essayages gratuits offerts (une seule fois).' : job.creditsCharged ? `${job.creditsCharged} crédit${job.creditsCharged > 1 ? 's' : ''} débité${job.creditsCharged > 1 ? 's' : ''}.` : 'Aucun crédit débité.'}
           </Txt>
         ) : null}
         <Txt variant="caption" color={colors.textMuted}>Créé le {formatDate(job.createdAt)}</Txt>

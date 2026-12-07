@@ -25,6 +25,7 @@ import {
   APPLE_SMALL_BUSINESS_RATE,
   appleIapFeeCents,
   computePackEconomics,
+  computeSubscriptionEconomics,
   DEFAULT_STORAGE_COST_PER_TRYON_EUR_CENTS,
   DEFAULT_VAT_RATE,
   roundMetric,
@@ -694,13 +695,14 @@ export function registerAdminRoutes(app: FastifyInstance, ctx: AppContext, guard
     const totalVariableCostsEurCents = roundMetric(allAiEurCents + estimatedStorageEurCents);
     const contributionMarginEurCents = roundMetric(netExVatEurCents - paymentFeesEurCents - totalVariableCostsEurCents);
 
-    const activePacks = planRows.filter((p) => p.isActive && p.kind === 'pack' && p.credits > 0);
-    const basePricePerCredit = activePacks.length ? Math.max(...activePacks.map((p) => p.priceCents / p.credits)) : 0;
-    const bestPack = activePacks.reduce<(typeof activePacks)[number] | null>((best, p) => {
+    const allPacks = planRows.filter((p) => p.kind === 'pack' && p.credits > 0);
+    const basePricePerCredit = allPacks.length ? Math.max(...allPacks.map((p) => p.priceCents / p.credits)) : 0;
+    const bestPack = allPacks.reduce<(typeof allPacks)[number] | null>((best, p) => {
       if (!best) return p;
       return p.priceCents / p.credits < best.priceCents / best.credits ? p : best;
     }, null);
     const assumptions = { usdToEur, vatRate, appleIapFeeRate, storageCostPerTryonEurCents };
+    const premiumPlan = planRows.find((p) => p.id === 'premium_monthly');
 
     return {
       generatedAt: new Date().toISOString(),
@@ -750,7 +752,12 @@ export function registerAdminRoutes(app: FastifyInstance, ctx: AppContext, guard
           'Marge contributive après TVA, frais de paiement, FASHN, styliste IA et stockage variable estimé. Ne constitue pas un bénéfice net (elle doit encore couvrir les coûts fixes d’hébergement Vercel/Supabase, le support, la comptabilité et les impôts).',
       },
       unitCosts: unitTryOnCosts(assumptions),
-      packEconomics: activePacks.map((p) => computePackEconomics(p, basePricePerCredit, bestPack?.id ?? '', assumptions)),
+      packEconomics: allPacks.map((p) => computePackEconomics(p, basePricePerCredit, bestPack?.id ?? '', assumptions)),
+      subscriptionEconomics: computeSubscriptionEconomics(
+        premiumPlan?.priceCents ?? 799,
+        premiumPlan?.monthlyGenerations ?? 40,
+        assumptions
+      ),
     };
   });
 }

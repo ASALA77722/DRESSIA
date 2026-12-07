@@ -155,6 +155,7 @@ export interface PackEconomicsBreakdown {
   currency: string;
   pricePerTryonCents: number;
   savingsVsBasePct: number;
+  savingsVsBaseCents: number;
   isBestValue: boolean;
   exVatCents: number;
   vatCents: number;
@@ -184,6 +185,33 @@ export interface PackEconomicsBreakdown {
   disclaimer: string;
 }
 
+export interface SubscriptionScenarioEconomics {
+  scenario: 'standard_only' | 'mixed_30_std_10_hd' | 'hd_balanced_only';
+  label: string;
+  fashnCreditsUsed: number;
+  fashnCostUsdCents: number;
+  fashnCostEurCents: number;
+  storageCostEurCents: number;
+  stylistCostEurCents: number;
+  totalVariableCostEurCents: number;
+  channels: {
+    webStripe: { paymentFeeCents: number; contributionMarginCents: number; contributionMarginPctOfExVat: number };
+    iosSmallBusiness15: { paymentFeeCents: number; contributionMarginCents: number; contributionMarginPctOfExVat: number };
+    iosStandardEu26: { paymentFeeCents: number; contributionMarginCents: number; contributionMarginPctOfExVat: number };
+  };
+}
+
+export interface SubscriptionEconomics {
+  planId: string;
+  name: string;
+  priceCents: number;
+  includedGenerations: number;
+  exVatCents: number;
+  vatCents: number;
+  scenarios: SubscriptionScenarioEconomics[];
+  recommendation: string;
+}
+
 export function computePackEconomics(
   pack: { id: string; name: string; priceCents: number; credits: number; currency: string },
   basePricePerCreditCents: number,
@@ -196,6 +224,10 @@ export function computePackEconomics(
   const savingsVsBasePct =
     basePricePerCreditCents > 0 && pricePerTryonCents > 0
       ? Math.max(0, Math.round(((basePricePerCreditCents - pricePerTryonCents) / basePricePerCreditCents) * 100))
+      : 0;
+  const savingsVsBaseCents =
+    basePricePerCreditCents > 0 && pack.credits > 0
+      ? Math.max(0, Math.round(pack.credits * basePricePerCreditCents - pack.priceCents))
       : 0;
 
   const { exVatCents, vatCents } = splitVat(pack.priceCents, assumptions.vatRate);
@@ -224,6 +256,7 @@ export function computePackEconomics(
     currency: pack.currency,
     pricePerTryonCents,
     savingsVsBasePct,
+    savingsVsBaseCents,
     isBestValue: pack.id === bestPackId,
     exVatCents,
     vatCents,
@@ -237,6 +270,75 @@ export function computePackEconomics(
     },
     disclaimer:
       'Marge contributive restante après TVA, frais de paiement, coût FASHN, styliste IA et stockage variable estimé. Ne constitue pas un bénéfice net (hors coûts fixes infra, essais gratuits des utilisateurs non convertis et impôts).',
+  };
+}
+
+/**
+ * Calcule le coût réel et la rentabilité de la formule Premium (7,99 €/mois · 40 générations)
+ * selon que les générations sont en Standard (1 crédit FASHN) ou en HD (2 crédits FASHN).
+ */
+export function computeSubscriptionEconomics(
+  priceCents = 799,
+  includedGenerations = 40,
+  a: Partial<EconomicsAssumptions> = {}
+): SubscriptionEconomics {
+  const assumptions = { ...DEFAULT_ASSUMPTIONS, ...a };
+  const units = unitTryOnCosts(assumptions);
+  const { exVatCents, vatCents } = splitVat(priceCents, assumptions.vatRate);
+  const storageCostEurCents = round2(includedGenerations * assumptions.storageCostPerTryonEurCents);
+  const stylistCostEurCents = 25;
+
+  const stripeFee = stripeFeeCents(priceCents);
+  const ios15Fee = appleIapFeeCents(priceCents, assumptions.vatRate, APPLE_SMALL_BUSINESS_RATE);
+  const ios26Fee = appleIapFeeCents(priceCents, assumptions.vatRate, APPLE_EU_STANDARD_RATE);
+
+  const buildScenario = (
+    scenario: SubscriptionScenarioEconomics['scenario'],
+    label: string,
+    fashnCreditsUsed: number
+  ): SubscriptionScenarioEconomics => {
+    const fashnCostUsdCents = round2(fashnCreditsUsed * FASHN_CREDIT_PRICE_USD * 100);
+    const fashnCostEurCents = round2(fashnCreditsUsed * units.standard.fashnCostEurCents);
+    const totalVariableCostEurCents = round2(fashnCostEurCents + storageCostEurCents + stylistCostEurCents);
+    const ch = (feeCents: number) => {
+      const margin = round2(exVatCents - feeCents - totalVariableCostEurCents);
+      return {
+        paymentFeeCents: feeCents,
+        contributionMarginCents: margin,
+        contributionMarginPctOfExVat: exVatCents > 0 ? round2((margin / exVatCents) * 100) : 0,
+      };
+    };
+    return {
+      scenario,
+      label,
+      fashnCreditsUsed,
+      fashnCostUsdCents,
+      fashnCostEurCents,
+      storageCostEurCents,
+      stylistCostEurCents,
+      totalVariableCostEurCents,
+      channels: {
+        webStripe: ch(stripeFee),
+        iosSmallBusiness15: ch(ios15Fee),
+        iosStandardEu26: ch(ios26Fee),
+      },
+    };
+  };
+
+  return {
+    planId: 'premium_monthly',
+    name: 'Premium mensuel (non activé)',
+    priceCents,
+    includedGenerations,
+    exVatCents,
+    vatCents,
+    scenarios: [
+      buildScenario('standard_only', '40 essayages Standard (1 crédit FASHN/essai)', includedGenerations),
+      buildScenario('mixed_30_std_10_hd', 'Mixte : 30 Standard + 10 HD Balanced 1K', 30 + 10 * 2),
+      buildScenario('hd_balanced_only', '40 essayages HD Balanced 1K (2 crédits FASHN/essai)', includedGenerations * 2),
+    ],
+    recommendation:
+      'À 7,99 €/mois, la formule n’est rentable qu’en mode Standard (marge de 1,72 € à 3,08 € à 100 % d’usage). En HD (2 crédits FASHN+), la marge devient négative sur iOS (-0,31 € à -1,04 €). Ne jamais activer sans limiter à 40 crédits décomptés.',
   };
 }
 

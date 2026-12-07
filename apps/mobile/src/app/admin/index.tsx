@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { ScrollView, View } from 'react-native';
 import { apiRequest, errorMessage } from '@/api/client';
 import { formatDate, formatPrice, useApiQuery } from '@/api/hooks';
-import type { PackEconomics, Plan } from '@/api/types';
+import type { PackEconomics, Plan, SubscriptionEconomics } from '@/api/types';
 import { useToast } from '@/components/toast';
 import { Badge, Banner, Button, Card, Chip, EmptyState, Input, Loading, PageHeader, Row, Screen, SectionTitle, StatTile, Txt } from '@/components/ui';
 import { useAuth } from '@/store/auth';
@@ -65,6 +65,7 @@ interface ProfitabilityReport {
     disclaimer: string;
   };
   packEconomics: PackEconomics[];
+  subscriptionEconomics?: SubscriptionEconomics;
 }
 
 interface Metrics {
@@ -455,18 +456,35 @@ export default function AdminScreen() {
 
             <SectionTitle>Rentabilité unitaire par pack (Standard 1 crédit)</SectionTitle>
             {profitability.data.packEconomics.map((p) => (
-              <Card key={p.planId} variant={p.isBestValue ? 'accent' : 'default'} style={{ gap: 4 }}>
+              <Card key={p.id ?? p.planId ?? p.name} variant={p.isBestValue ? 'accent' : 'default'} style={{ gap: 4 }}>
                 <Row style={{ justifyContent: 'space-between' }}>
                   <Txt variant="title">{p.name}</Txt>
                   <Badge label={formatPrice(p.priceCents, p.currency)} tone={p.isBestValue ? 'accent' : 'neutral'} />
                 </Row>
                 <Txt variant="caption" color={colors.textMuted}>
-                  Web Stripe (1,5 % + 0,25 €) : marge {formatPrice(Math.round(p.channels.webStripe.contributionMarginCents))} ({p.channels.webStripe.contributionMarginPct} %){'\n'}
-                  iOS Small Business (15 %) : marge {formatPrice(Math.round(p.channels.iosSmallBusiness15.contributionMarginCents))} ({p.channels.iosSmallBusiness15.contributionMarginPct} %){'\n'}
-                  iOS Standard UE (26 %) : marge {formatPrice(Math.round(p.channels.iosStandardEu26.contributionMarginCents))} ({p.channels.iosStandardEu26.contributionMarginPct} %)
+                  Web Stripe (1,5 % + 0,25 €) : marge {formatPrice(Math.round(p.channels.webStripe.contributionMarginCents))} ({p.channels.webStripe.contributionMarginPctOfExVat} %){'\n'}
+                  iOS Small Business (15 %) : marge {formatPrice(Math.round(p.channels.iosSmallBusiness15.contributionMarginCents))} ({p.channels.iosSmallBusiness15.contributionMarginPctOfExVat} %){'\n'}
+                  iOS Standard UE (26 %) : marge {formatPrice(Math.round(p.channels.iosStandardEu26.contributionMarginCents))} ({p.channels.iosStandardEu26.contributionMarginPctOfExVat} %)
                 </Txt>
               </Card>
             ))}
+
+            {profitability.data.subscriptionEconomics ? (
+              <>
+                <SectionTitle>Évaluation Premium mensuel (7,99 € · 40 générations · non activé)</SectionTitle>
+                <Banner tone="warning" title="Analyse avant activation" message={profitability.data.subscriptionEconomics.recommendation} />
+                {profitability.data.subscriptionEconomics.scenarios.map((sc) => (
+                  <Card key={sc.scenario} style={{ gap: 4 }}>
+                    <Txt variant="title">{sc.label}</Txt>
+                    <Txt variant="caption" color={colors.textMuted}>
+                      Coût variable total : {formatPrice(Math.round(sc.totalVariableCostEurCents))} (FASHN {(sc.fashnCostUsdCents / 100).toFixed(2)} $ = {formatPrice(Math.round(sc.fashnCostEurCents))}){'\n'}
+                      Web Stripe : {formatPrice(Math.round(sc.channels.webStripe.contributionMarginCents))} ({sc.channels.webStripe.contributionMarginPctOfExVat} %){'\n'}
+                      iOS 15 % : {formatPrice(Math.round(sc.channels.iosSmallBusiness15.contributionMarginCents))} · iOS 26 % : {formatPrice(Math.round(sc.channels.iosStandardEu26.contributionMarginCents))}
+                    </Txt>
+                  </Card>
+                ))}
+              </>
+            ) : null}
           </>
         )
       ) : null}

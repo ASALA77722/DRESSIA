@@ -73,7 +73,8 @@ export function registerBillingRoutes(app: FastifyInstance, ctx: AppContext, gua
   const { requireAuth } = guards;
 
   app.get('/billing/plans', { preHandler: requireAuth }, async (req) => {
-    const { userId } = authOf(req);
+    const { userId, role } = authOf(req);
+    const isAdmin = role === 'admin';
     const [rows, usdToEur, vatRate, appleIapFeeRate, storageCostPerTryonEurCents, livePaymentsEnabled, eligible] = await Promise.all([
       ctx.db.select().from(plans).orderBy(plans.sortOrder),
       ctx.settings.getNumber('usd_to_eur', 0.92),
@@ -84,26 +85,24 @@ export function registerBillingRoutes(app: FastifyInstance, ctx: AppContext, gua
       isUserFreeTrialEligible(ctx.db, userId),
     ]);
 
-    const active = rows.filter((p) => p.isActive);
-    const activePacks = active.filter((p) => p.kind === 'pack' && p.credits > 0);
-    const basePricePerCredit = activePacks.length
-      ? Math.max(...activePacks.map((p) => p.priceCents / p.credits))
-      : 0;
-    const bestPack = activePacks.reduce<(typeof activePacks)[number] | null>((best, p) => {
+    // Seules les offres actives ET validées (non hypothétiques) sont visibles et achetables par les utilisateurs.
+    const active = rows.filter((p) => p.isActive && !p.isHypothesis);
+    const allPacks = rows.filter((p) => p.kind === 'pack' && p.credits > 0);
+    const basePricePerCredit = allPacks.length ? Math.max(...allPacks.map((p) => p.priceCents / p.credits)) : 0;
+    const bestPack = allPacks.reduce<(typeof allPacks)[number] | null>((best, p) => {
       if (!best) return p;
       return p.priceCents / p.credits < best.priceCents / best.credits ? p : best;
     }, null);
 
     const assumptions = { usdToEur, vatRate, appleIapFeeRate, storageCostPerTryonEurCents };
-    const enrichedActive = active.map((p) => {
-      if (p.kind !== 'pack' || p.credits <= 0) {
-        return { ...p, economics: null };
-      }
-      return {
-        ...p,
-        economics: computePackEconomics(p, basePricePerCredit, bestPack?.id ?? '', assumptions),
-      };
-    });
+    const enrich = (p: (typeof rows)[number]) =>
+      p.kind !== 'pack' || p.credits <= 0
+        ? { ...p, economics: null }
+        : { ...p, economics: computePackEconomics(p, basePricePerCredit, bestPack?.id ?? '', assumptions) };
+
+    const enrichedActive = active.map(enrich);
+    // Les tarifs proposés non validés restent strictement invisibles pour les clients ; seul l'admin peut prévisualiser les packs proposés.
+    const previewPacks = isAdmin ? allPacks.filter((p) => !p.isActive || p.isHypothesis).map(enrich) : [];
 
     const stripeKey = ctx.config.secrets.stripeSecretKey;
     const stripeIsLive = !!stripeKey && stripeKey.startsWith('sk_live_');
@@ -112,14 +111,12 @@ export function registerBillingRoutes(app: FastifyInstance, ctx: AppContext, gua
 
     return {
       plans: enrichedActive,
-      // Offres désactivées : affichées à titre informatif si nécessaire, jamais achetables.
-      upcoming: rows.filter((p) => !p.isActive),
-      notice: active.some((p) => p.isHypothesis)
-        ? 'Certains tarifs sont des hypothèses de travail : ils doivent être validés avant toute commercialisation.'
-        : null,
+      previewPacks,
+      upcoming: [],
+      notice: null,
       trial: {
         freeTryons: await ctx.settings.getNumber('free_monthly_generations', 3),
-        oneTime: (await ctx.settings.getValue<string>('free_quota_mode', 'lifetime')) !== 'monthly',
+        oneTime: true,
         eligible,
       },
       unitCosts: unitTryOnCosts(assumptions),
@@ -195,7 +192,7 @@ export function registerBillingRoutes(app: FastifyInstance, ctx: AppContext, gua
     }
 
     const [plan] = await ctx.db.select().from(plans).where(and(eq(plans.id, body.planId), eq(plans.isActive, true)));
-    if (!plan || plan.kind === 'free') throw notFound('PLAN_NOT_FOUND', 'Offre introuvable.');
+    if (!plan || plan.kind === 'free' || plan.isHypothesis) throw notFound('PLAN_NOT_FOUND', 'Offre introuvable ou non validée.');
 
     const clientIdem = body.idempotencyKey;
     if (clientIdem) {

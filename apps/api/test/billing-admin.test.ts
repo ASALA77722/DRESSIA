@@ -18,21 +18,18 @@ describe('paiements, crédits et administration', () => {
 
   const auth = () => ({ authorization: `Bearer ${token}` });
 
-  it('affiche les packs validés sans abonnement forcé et distingue web vs mobile', async () => {
+  it('masque les tarifs non validés aux utilisateurs et conserve uniquement les 3 essais gratuits uniques', async () => {
     const res = await server.app.inject({ method: 'GET', url: '/api/v1/billing/plans', headers: auth() });
     expect(res.statusCode).toBe(200);
     const body = res.json() as {
-      plans: Array<{ id: string; priceCents: number; isHypothesis: boolean; kind: string; economics: { isBestValue: boolean; pricePerTryonCents: number } | null }>;
-      upcoming: Array<{ id: string; priceCents: number; isHypothesis: boolean; kind: string }>;
+      plans: Array<{ id: string; priceCents: number; isHypothesis: boolean; kind: string }>;
+      previewPacks: Array<{ id: string }>;
+      upcoming: Array<{ id: string }>;
       trial: { freeTryons: number; oneTime: boolean; eligible: boolean };
     };
-    expect(body.plans.map((p) => p.id)).toEqual(['free', 'pack_10', 'pack_30', 'pack_75']);
-    expect(body.plans.find((p) => p.id === 'pack_10')!.priceCents).toBe(199);
-    expect(body.plans.find((p) => p.id === 'pack_30')!.priceCents).toBe(499);
-    expect(body.plans.find((p) => p.id === 'pack_75')!.priceCents).toBe(1199);
-    expect(body.plans.find((p) => p.id === 'pack_75')!.economics?.isBestValue).toBe(true);
-    expect(body.plans.every((p) => !p.isHypothesis)).toBe(true);
-    expect(body.upcoming.map((p) => p.id)).toEqual(['premium_monthly']);
+    expect(body.plans.map((p) => p.id)).toEqual(['free']);
+    expect(body.previewPacks).toEqual([]);
+    expect(body.upcoming).toEqual([]);
     expect(body.trial).toEqual({ freeTryons: 3, oneTime: true, eligible: true });
     expect(res.json().notice).toBeNull();
     expect(res.json().paymentMethods.web).toBe('stripe');

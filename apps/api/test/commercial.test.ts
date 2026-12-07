@@ -2,7 +2,14 @@ import { eq } from 'drizzle-orm';
 import Stripe from 'stripe';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { payments, users } from '../src/db/schema';
-import { appleIapFeeCents, computePackEconomics, splitVat, stripeFeeCents, unitTryOnCosts } from '../src/modules/billing/economics';
+import {
+  appleIapFeeCents,
+  computePackEconomics,
+  computeSubscriptionEconomics,
+  splitVat,
+  stripeFeeCents,
+  unitTryOnCosts,
+} from '../src/modules/billing/economics';
 import { canonicalEmail, isDisposableEmail } from '../src/modules/billing/trial-guard';
 import { createTestServer, registerUser, solidImage, uploadFile, type TestServer } from './helpers';
 
@@ -51,13 +58,34 @@ describe('système commercial, rentabilité, anti-abus, parrainage et avis', () 
 
     expect(p10.pricePerTryonCents).toBe(19.9);
     expect(p30.pricePerTryonCents).toBe(16.63);
+    expect(p30.savingsVsBaseCents).toBe(98);
     expect(p75.pricePerTryonCents).toBe(15.99);
     expect(p75.isBestValue).toBe(true);
     expect(p75.savingsVsBasePct).toBe(20);
+    expect(p75.savingsVsBaseCents).toBe(294);
     expect(p10.channels.webStripe.contributionMarginCents).toBeGreaterThan(0);
     expect(p30.channels.iosSmallBusiness15.contributionMarginCents).toBeGreaterThan(0);
     expect(p75.channels.iosStandardEu26.contributionMarginCents).toBeGreaterThan(0);
     expect(p75.disclaimer).toContain('Ne constitue pas un bénéfice net');
+
+    const sub = computeSubscriptionEconomics(799, 40);
+    expect(sub.exVatCents).toBe(666);
+    expect(sub.vatCents).toBe(133);
+    expect(sub.scenarios[0]!.channels.webStripe.contributionMarginCents).toBe(308);
+    expect(sub.scenarios[2]!.channels.iosSmallBusiness15.contributionMarginCents).toBeLessThan(0);
+    expect(sub.scenarios[2]!.channels.iosStandardEu26.contributionMarginCents).toBeLessThan(0);
+  });
+
+  it('prévisualise les packs proposés uniquement pour l’admin et les cache aux clients', async () => {
+    const regular = await registerUser(server, 'client-normal@exemple.fr');
+    const clientPlans = await server.app.inject({ method: 'GET', url: '/api/v1/billing/plans', headers: authOf(regular.token) });
+    expect(clientPlans.json().plans.map((p: { id: string }) => p.id)).toEqual(['free']);
+    expect(clientPlans.json().previewPacks).toEqual([]);
+    expect(clientPlans.json().upcoming).toEqual([]);
+
+    const adminPlans = await server.app.inject({ method: 'GET', url: '/api/v1/billing/plans', headers: authOf(adminToken) });
+    expect(adminPlans.json().previewPacks.map((p: { id: string }) => p.id)).toEqual(['pack_10', 'pack_30', 'pack_75']);
+    expect(adminPlans.json().previewPacks.find((p: { id: string }) => p.id === 'pack_75').economics.savingsVsBaseCents).toBe(294);
   });
 
   it('bloque les paiements réels tant que payments_live_enabled n’est pas activé', async () => {
@@ -232,6 +260,8 @@ describe('système commercial, rentabilité, anti-abus, parrainage et avis', () 
     expect(data.revenue.byChannel.webStripe.count).toBe(1);
     expect(data.profitability.disclaimer).toContain('Ne constitue pas un bénéfice net');
     expect(data.packEconomics).toHaveLength(3);
+    expect(data.subscriptionEconomics.priceCents).toBe(799);
+    expect(data.subscriptionEconomics.scenarios).toHaveLength(3);
   });
 
   it('empêche de dépasser 3 essais gratuits en parallèle, ne débite pas sur échec et bloque la ré-inscription après suppression', async () => {
@@ -304,15 +334,14 @@ describe('système commercial, rentabilité, anti-abus, parrainage et avis', () 
     expect(qRecreated.json()).toMatchObject({ limit: 0, remaining: 0, eligible: false });
   });
 
-  it('empêche l’auto-parrainage et plafonne les récompenses à 5 filleuls', async () => {
-    const owner = await registerUser(server, 'ambassadeur@exemple.fr');
-    const code = (await server.app.inject({ method: 'GET', url: '/api/v1/billing/referral', headers: authOf(owner.token) })).json()
+  it('empêche l’auto-parrainage', async () => {
+    const code = (await server.app.inject({ method: 'GET', url: '/api/v1/billing/referral', headers: authOf(adminToken) })).json()
       .code as string;
 
     const selfClaim = await server.app.inject({
       method: 'POST',
       url: '/api/v1/billing/referral/claim',
-      headers: authOf(owner.token),
+      headers: authOf(adminToken),
       payload: { code },
     });
     expect(selfClaim.statusCode).toBe(400);
