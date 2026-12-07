@@ -1,7 +1,7 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { Activity, Shield, Users } from 'lucide-react-native';
 import { useState } from 'react';
-import { ScrollView, View } from 'react-native';
+import { Linking, ScrollView, View } from 'react-native';
 import { apiRequest, errorMessage } from '@/api/client';
 import { formatDate, formatPrice, useApiQuery } from '@/api/hooks';
 import type { PackEconomics, Plan, SubscriptionEconomics } from '@/api/types';
@@ -270,6 +270,10 @@ export default function AdminScreen() {
   const [search, setSearch] = useState('');
   const [grant, setGrant] = useState<Record<string, string>>({});
   const [capInput, setCapInput] = useState('');
+  const [fashnQuickKey, setFashnQuickKey] = useState('');
+  const [providerSecrets, setProviderSecrets] = useState<Record<string, string>>({});
+  const [providerChecks, setProviderChecks] = useState<Record<string, { ok: boolean; message: string }>>({});
+  const [checkingProvider, setCheckingProvider] = useState<string | null>(null);
 
   const isAdmin = user?.role === 'admin';
   const metrics = useApiQuery<Metrics>(['admin', 'metrics'], '/admin/metrics', { enabled: isAdmin });
@@ -326,6 +330,7 @@ export default function AdminScreen() {
       ['tryon-routing', 'metrics'],
       locked ? 'Appels aux fournisseurs verrouillés.' : 'Appels aux fournisseurs autorisés.'
     );
+    void queryClient.invalidateQueries({ queryKey: ['tryon', 'status'] });
   }
 
   function saveRouting(multiGarment: string | null, fallbacks: string[]) {
@@ -374,6 +379,88 @@ export default function AdminScreen() {
       ['payments', 'profitability', 'metrics', 'revenue', 'audit'],
       'Remboursement enregistré.'
     );
+  }
+
+  async function activateFashnSuite() {
+    const trimmed = fashnQuickKey.trim();
+    if (!trimmed) {
+      toast.show('Collez votre clé API FASHN (depuis app.fashn.ai/api).', 'error');
+      return;
+    }
+    try {
+      await apiRequest('/admin/providers/tryon/fashn', {
+        method: 'PUT',
+        body: { secret: trimmed, isEnabled: true, isDefault: true },
+      });
+      await apiRequest('/admin/providers/tryon/fashn-max', {
+        method: 'PUT',
+        body: { secret: trimmed, isEnabled: true },
+      });
+      setFashnQuickKey('');
+      void queryClient.invalidateQueries({ queryKey: ['admin', 'providers'] });
+      void queryClient.invalidateQueries({ queryKey: ['admin', 'metrics'] });
+      void queryClient.invalidateQueries({ queryKey: ['admin', 'tryon-routing'] });
+      void queryClient.invalidateQueries({ queryKey: ['tryon', 'status'] });
+      toast.show('Clé FASHN chiffrée et enregistrée : v1.6 (défaut) et Max (HD/chaussures) activés.', 'success');
+    } catch (err) {
+      toast.show(errorMessage(err), 'error');
+    }
+  }
+
+  async function saveProviderSecret(kind: 'tryon' | 'llm', provider: string) {
+    const key = `${kind}:${provider}`;
+    const trimmed = (providerSecrets[key] ?? '').trim();
+    if (!trimmed) {
+      toast.show('Saisissez une clé API avant d’enregistrer.', 'error');
+      return;
+    }
+    await run(
+      () => apiRequest(`/admin/providers/${kind}/${provider}`, { method: 'PUT', body: { secret: trimmed, isEnabled: true } }),
+      ['providers', 'metrics', 'tryon-routing'],
+      'Clé enregistrée (chiffrée AES-256-GCM) et fournisseur activé.'
+    );
+    void queryClient.invalidateQueries({ queryKey: ['tryon', 'status'] });
+    setProviderSecrets((prev) => ({ ...prev, [key]: '' }));
+  }
+
+  async function clearProviderSecret(kind: 'tryon' | 'llm', provider: string, label: string) {
+    if (
+      !(await confirmDialog(
+        `Retirer la clé de ${label} ?`,
+        'La clé enregistrée en base sera supprimée. Si aucune clé n’est définie dans l’environnement serveur, ce fournisseur ne sera plus opérationnel.',
+        'Retirer',
+        true
+      ))
+    ) {
+      return;
+    }
+    await run(
+      () => apiRequest(`/admin/providers/${kind}/${provider}`, { method: 'PUT', body: { secret: null, isEnabled: false } }),
+      ['providers', 'metrics', 'tryon-routing'],
+      'Clé retirée.'
+    );
+    void queryClient.invalidateQueries({ queryKey: ['tryon', 'status'] });
+    setProviderChecks((prev) => {
+      const next = { ...prev };
+      delete next[`${kind}:${provider}`];
+      return next;
+    });
+  }
+
+  async function checkProviderConnection(kind: 'tryon' | 'llm', provider: string) {
+    const key = `${kind}:${provider}`;
+    try {
+      setCheckingProvider(key);
+      const res = await apiRequest<{ ok: boolean; status: string; message: string }>(`/admin/providers/${kind}/${provider}/check`, {
+        method: 'POST',
+      });
+      setProviderChecks((prev) => ({ ...prev, [key]: { ok: res.ok, message: res.message } }));
+      toast.show(res.message, res.ok ? 'success' : 'error');
+    } catch (err) {
+      toast.show(errorMessage(err), 'error');
+    } finally {
+      setCheckingProvider(null);
+    }
   }
 
   if (!isAdmin) {
@@ -719,6 +806,81 @@ export default function AdminScreen() {
 
       {tab === 'fournisseurs' ? (
         <>
+          {(() => {
+            const list = providers.data?.providers ?? [];
+            const fashn = list.find((p) => p.kind === 'tryon' && p.provider === 'fashn');
+            const fashnMax = list.find((p) => p.kind === 'tryon' && p.provider === 'fashn-max');
+            const fashnKeyOk = Boolean(fashn?.hasSecret || fashnMax?.hasSecret);
+            const fashnEnabledOk = Boolean(fashn?.ready && fashnMax?.ready);
+            const lockOpened = routing.data ? !routing.data.spendLocked : false;
+            const allReady = fashnKeyOk && fashnEnabledOk && lockOpened;
+            const fashnCheck = providerChecks['tryon:fashn'];
+            return (
+              <>
+                <SectionTitle>Fournisseur recommandé · N°1</SectionTitle>
+                <Card variant="accent" style={{ gap: SPACING.sm }}>
+                  <Row style={{ justifyContent: 'space-between', flexWrap: 'wrap' }} gap={SPACING.xs}>
+                    <Txt variant="title">FASHN AI (v1.6 + Max)</Txt>
+                    <Badge
+                      label={allReady ? 'Prêt à générer' : 'Configuration requise'}
+                      tone={allReady ? 'success' : 'warning'}
+                    />
+                  </Row>
+                  <Txt variant="caption" color={colors.textMuted}>
+                    N°1 du benchmark 2026 pour DRESSIA : meilleur réalisme sur tissus, dentelle et logos ; conservation fidèle du visage ; base64 éphémère (60 min) ; zéro entraînement ; échecs non facturés.
+                  </Txt>
+                  <Txt variant="caption" color={colors.textMuted}>
+                    Une seule clé FASHN active à la fois `tryon-v1.6` (vêtements, ~0,075 $/image, ~8 s) et `tryon-max` (mode HD, chaussures, chapeaux, écharpes et bijoux). Complément conseillé pour tenues multi-pièces en 1 appel : Google Gemini.
+                  </Txt>
+                  <View style={{ gap: 4 }}>
+                    <Txt variant="caption" color={fashnKeyOk ? colors.success : colors.warning}>
+                      {fashnKeyOk ? '✓' : '○'} 1. Clé API FASHN enregistrée ({fashn?.secretFingerprint ?? 'en attente de clé'})
+                    </Txt>
+                    <Txt variant="caption" color={fashnEnabledOk ? colors.success : colors.warning}>
+                      {fashnEnabledOk ? '✓' : '○'} 2. FASHN v1.6 (Standard) et FASHN Max (HD & Accessoires) activés
+                    </Txt>
+                    <Txt variant="caption" color={lockOpened ? colors.success : colors.warning}>
+                      {lockOpened ? '✓' : '○'} 3. Verrou de dépense levé pour autoriser les appels réels
+                    </Txt>
+                  </View>
+                  <Row gap={SPACING.sm} style={{ flexWrap: 'wrap', alignItems: 'center' }}>
+                    <Input
+                      placeholder="Coller la clé FASHN (ou définir FASHN_API_KEY sur Vercel)"
+                      value={fashnQuickKey}
+                      onChangeText={setFashnQuickKey}
+                      secureTextEntry
+                      autoCapitalize="none"
+                      autoCorrect={false}
+                      style={{ flex: 1, minWidth: 220 }}
+                    />
+                    <Button label="Enregistrer et activer FASHN" compact onPress={() => void activateFashnSuite()} />
+                  </Row>
+                  <Row gap={SPACING.sm} style={{ flexWrap: 'wrap' }}>
+                    {fashnKeyOk ? (
+                      <Button
+                        label={checkingProvider === 'tryon:fashn' ? 'Vérification…' : 'Tester la clé FASHN (0 €)'}
+                        variant="secondary"
+                        compact
+                        onPress={() => void checkProviderConnection('tryon', 'fashn')}
+                      />
+                    ) : null}
+                    <Button
+                      label="Obtenir une clé sur app.fashn.ai"
+                      variant="ghost"
+                      compact
+                      onPress={() => void Linking.openURL('https://app.fashn.ai/api')}
+                    />
+                  </Row>
+                  {fashnCheck ? (
+                    <Txt variant="caption" color={fashnCheck.ok ? colors.success : colors.danger}>
+                      {fashnCheck.message}
+                    </Txt>
+                  ) : null}
+                </Card>
+              </>
+            );
+          })()}
+
           <SectionTitle>Appels aux fournisseurs d’essayage</SectionTitle>
           <Card variant="accent" style={{ gap: SPACING.sm }}>
             <Badge
@@ -773,24 +935,41 @@ export default function AdminScreen() {
           ) : (
             providers.data?.providers.map((p) => {
               const retired = p.status === 'retired';
+              const keyId = `${p.kind}:${p.provider}`;
+              const checkState = providerChecks[keyId];
               return (
-                <Card key={`${p.kind}:${p.provider}`} style={{ gap: 6 }}>
-                  <Row style={{ justifyContent: 'space-between' }}>
+                <Card key={keyId} style={{ gap: 6 }}>
+                  <Row style={{ justifyContent: 'space-between', flexWrap: 'wrap' }} gap={SPACING.xs}>
                     <Txt variant="title">{p.label}</Txt>
-                    <Chip
-                      label={retired ? 'Retiré' : p.isEnabled ? 'Activé' : 'Désactivé'}
-                      selected={p.isEnabled}
-                      onPress={
-                        retired
-                          ? undefined
-                          : () =>
-                              void run(
-                                () => apiRequest(`/admin/providers/${p.kind}/${p.provider}`, { method: 'PUT', body: { isEnabled: !p.isEnabled } }),
-                                ['providers', 'metrics', 'tryon-routing'],
-                                'Fournisseur mis à jour.'
-                              )
-                      }
-                    />
+                    <Row gap={SPACING.xs} style={{ flexWrap: 'wrap' }}>
+                      {!retired && !p.localOnly && !p.isDefault ? (
+                        <Chip
+                          label="Définir par défaut"
+                          selected={false}
+                          onPress={() =>
+                            void run(
+                              () => apiRequest(`/admin/providers/${p.kind}/${p.provider}`, { method: 'PUT', body: { isDefault: true, isEnabled: true } }),
+                              ['providers', 'metrics', 'tryon-routing'],
+                              `${p.label} défini par défaut.`
+                            )
+                          }
+                        />
+                      ) : null}
+                      <Chip
+                        label={retired ? 'Retiré' : p.isEnabled ? 'Activé' : 'Désactivé'}
+                        selected={p.isEnabled}
+                        onPress={
+                          retired
+                            ? undefined
+                            : () =>
+                                void run(
+                                  () => apiRequest(`/admin/providers/${p.kind}/${p.provider}`, { method: 'PUT', body: { isEnabled: !p.isEnabled } }),
+                                  ['providers', 'metrics', 'tryon-routing'],
+                                  'Fournisseur mis à jour.'
+                                )
+                        }
+                      />
+                    </Row>
                   </Row>
                   <Txt variant="caption" color={p.ready ? colors.success : retired ? colors.danger : colors.warning}>
                     {retired
@@ -818,12 +997,49 @@ export default function AdminScreen() {
                   {p.secretFingerprint ? <Txt variant="caption" color={colors.textMuted}>Clé chargée : {p.secretFingerprint} (empreinte non réversible)</Txt> : null}
                   {p.dataRetention ? <Txt variant="caption" color={colors.textMuted}>Conservation : {p.dataRetention}</Txt> : null}
                   {p.notes ? <Txt variant="caption" color={colors.textMuted}>{p.notes}</Txt> : null}
+                  {!retired && !p.localOnly ? (
+                    <View style={{ gap: SPACING.xs, marginTop: 4 }}>
+                      <Row gap={SPACING.xs} style={{ flexWrap: 'wrap', alignItems: 'center' }}>
+                        <Input
+                          placeholder={p.hasSecret ? 'Remplacer la clé API…' : 'Clé API / Secret…'}
+                          value={providerSecrets[keyId] ?? ''}
+                          onChangeText={(v) => setProviderSecrets((prev) => ({ ...prev, [keyId]: v }))}
+                          secureTextEntry
+                          autoCapitalize="none"
+                          autoCorrect={false}
+                          style={{ flex: 1, minWidth: 180 }}
+                        />
+                        <Button label="Enregistrer la clé" compact onPress={() => void saveProviderSecret(p.kind, p.provider)} />
+                      </Row>
+                      {p.hasSecret ? (
+                        <Row gap={SPACING.xs} style={{ flexWrap: 'wrap' }}>
+                          <Button
+                            label={checkingProvider === keyId ? 'Vérification…' : 'Tester (0 €)'}
+                            variant="secondary"
+                            compact
+                            onPress={() => void checkProviderConnection(p.kind, p.provider)}
+                          />
+                          <Button
+                            label="Retirer la clé"
+                            variant="ghost"
+                            compact
+                            onPress={() => void clearProviderSecret(p.kind, p.provider, p.label)}
+                          />
+                        </Row>
+                      ) : null}
+                      {checkState ? (
+                        <Txt variant="caption" color={checkState.ok ? colors.success : colors.danger}>
+                          {checkState.message}
+                        </Txt>
+                      ) : null}
+                    </View>
+                  ) : null}
                 </Card>
               );
             })
           )}
           <Txt variant="caption" color={colors.textMuted}>
-            Les clés API se configurent côté serveur (variables d’environnement ou base). Elles ne sont jamais exposées à l’application mobile.
+            Les clés saisies ici sont chiffrées côté serveur (AES-256-GCM) et ne sont jamais renvoyées à l’application mobile. Vous pouvez aussi les définir via les variables d’environnement Vercel.
           </Txt>
 
           <SectionTitle>Routage des essayages</SectionTitle>

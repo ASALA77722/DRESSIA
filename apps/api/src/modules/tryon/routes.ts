@@ -186,11 +186,12 @@ export function registerTryOnRoutes(app: FastifyInstance, ctx: AppContext, guard
     const body = parse(tryOnSchema, req.body);
     assertConfirmed(body.confirm);
     const job = await service.createJob(userId, body, { isAdmin: role === 'admin' });
-    // La génération s'exécute avant la réponse (serverless-safe) ; le client interroge GET /tryon/:id.
+    // La génération s'exécute avant la réponse (serverless-safe) ; le client reçoit directement le résultat final.
     await service.runJob(job.id).catch(() => {
       // L'erreur est déjà consignée par le service (runJob) avec les secrets expurgés.
     });
-    return reply.code(202).send({ job: service.jobDto(job, userId) });
+    const completed = await service.getJob(userId, job.id).catch(() => job);
+    return reply.code(202).send({ job: service.jobDto(completed, userId) });
   });
 
   /** Relance un essayage avec les mêmes vêtements et la même photo (nouvelle génération, nouveaux crédits éventuels). */
@@ -212,7 +213,8 @@ export function registerTryOnRoutes(app: FastifyInstance, ctx: AppContext, guard
     await service.runJob(job.id).catch(() => {
       // L'erreur est déjà consignée par le service (runJob) avec les secrets expurgés.
     });
-    return reply.code(202).send({ job: service.jobDto(job, userId) });
+    const completed = await service.getJob(userId, job.id).catch(() => job);
+    return reply.code(202).send({ job: service.jobDto(completed, userId) });
   });
 
   /** Supprime un essayage terminé : l'image générée est effacée du serveur. */
