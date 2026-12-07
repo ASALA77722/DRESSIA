@@ -55,10 +55,12 @@ describe('responsive multi-écrans, accessibilité et thème luxe', () => {
 
     expect(screen.getByText('Votre solde et nos formules')).toBeTruthy();
     expect(screen.getByText('3 essais offerts')).toBeTruthy();
-    expect(screen.getByText('Femme')).toBeTruthy();
-    expect(screen.getByText('Homme')).toBeTruthy();
-    await fireEvent.press(screen.getByRole('button', { name: 'Femme · Transition 2 : Trench & satin' }));
-    expect(screen.getAllByText('3/3 · Transition 2').length).toBeGreaterThanOrEqual(2);
+    expect(screen.getByText('Femme · Profil I')).toBeTruthy();
+    expect(screen.getByText('Homme · Profil I')).toBeTruthy();
+    expect(screen.getByText('Femme · Profil II')).toBeTruthy();
+    expect(screen.getByText('Homme · Profil II')).toBeTruthy();
+    await fireEvent.press(screen.getByRole('button', { name: 'Femme Profil 2 · Transition 3 : Camel & bottes' }));
+    expect(screen.getAllByText('4/4 · Transition 3').length).toBeGreaterThanOrEqual(4);
     const input = screen.getByLabelText('Rechercher');
     const flattenedStyle = Array.isArray(input.props.style)
       ? Object.assign({}, ...input.props.style.filter(Boolean))
