@@ -7,7 +7,7 @@ import { apiRequest, errorMessage } from '@/api/client';
 import { formatDate, useApiQuery } from '@/api/hooks';
 import type { Credits, Garment, PersonPhoto, TryOnJob, TryOnStatus } from '@/api/types';
 import { RemoteImage } from '@/components/garment';
-import { BODY_ANGLES, type BodyAngleKey, GuidedFullBodyCameraModal } from '@/components/GuidedFullBodyCameraModal';
+import { GuidedFullBodyCameraModal } from '@/components/GuidedFullBodyCameraModal';
 import { InteractiveBodyStudio } from '@/components/InteractiveBodyStudio';
 import { TryOnExampleShowcase } from '@/components/TryOnExampleShowcase';
 import { useToast } from '@/components/toast';
@@ -41,7 +41,6 @@ export default function TryOnScreen() {
   const [launching, setLaunching] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [cameraModalOpen, setCameraModalOpen] = useState(params.action === 'camera');
-  const [cameraAngle, setCameraAngle] = useState<BodyAngleKey>('front');
   const [showExamples, setShowExamples] = useState(false);
 
   useEffect(() => {
@@ -74,18 +73,17 @@ export default function TryOnScreen() {
   const cols = width >= 560 ? 4 : 3;
   const tile = Math.floor((Math.min(width, 760) - horizontalPad - SPACING.sm * (cols - 1)) / cols);
 
-  async function uploadCapturedAsset(asset: PickedImage, angle: BodyAngleKey) {
+  async function uploadCapturedAsset(asset: PickedImage) {
     try {
       setUploading(true);
-      const angleMeta = BODY_ANGLES.find((a) => a.key === angle) ?? BODY_ANGLES[0]!;
       const file = await uploadImage('person', asset);
       const res = await apiRequest<{ photo: PersonPhoto }>('/tryon/photos', {
         method: 'POST',
-        body: { fileId: file.id, label: angleMeta.label, isDefault: angle === 'front' || !personFileId },
+        body: { fileId: file.id, label: 'Face', isDefault: true },
       });
       setPersonFileId(res.photo.fileId);
       void queryClient.invalidateQueries({ queryKey: ['tryon', 'photos'] });
-      toast.show(`Photo (${angleMeta.label}) enregistrée et chiffrée.`, 'success');
+      toast.show('Photo de face enregistrée et chiffrée.', 'success');
     } catch (err) {
       toast.show(errorMessage(err), 'error');
     } finally {
@@ -93,8 +91,7 @@ export default function TryOnScreen() {
     }
   }
 
-  function openGuidedCamera(angle: BodyAngleKey = 'front') {
-    setCameraAngle(angle);
+  function openGuidedCamera() {
     setCameraModalOpen(true);
   }
 
@@ -216,12 +213,12 @@ export default function TryOnScreen() {
           </Txt>
         </Row>
         <Txt variant="caption" color={colors.textMuted}>
-          Éloignez-vous d’environ 2 mètres pour cadrer votre corps entier de la tête aux pieds, puis touchez les flèches ci-dessous pour vous habiller.
+          Éloignez-vous d’environ 2 mètres face à la caméra pour cadrer votre corps entier de la tête aux pieds, puis touchez les flèches ci-dessous pour vous habiller.
         </Txt>
         <Row gap={SPACING.sm} style={{ flexWrap: 'wrap' }}>
           <Button
             label="Me prendre en photo (tête aux pieds)"
-            onPress={() => openGuidedCamera('front')}
+            onPress={openGuidedCamera}
             style={{ flex: 1, minWidth: 200 }}
             icon={<Camera size={16} color={colors.onAccent} />}
           />
@@ -265,7 +262,7 @@ export default function TryOnScreen() {
         </Pressable>
         <Pressable
           accessibilityRole="button"
-          onPress={() => openGuidedCamera('front')}
+          onPress={openGuidedCamera}
           disabled={uploading}
           style={{ width: 122, height: 164, borderRadius: RADIUS.md, borderWidth: 1, borderStyle: 'dashed', borderColor: colors.accentBorder, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center', gap: 6, paddingHorizontal: 8 }}
         >
@@ -289,7 +286,6 @@ export default function TryOnScreen() {
 
       <GuidedFullBodyCameraModal
         visible={cameraModalOpen}
-        initialAngle={cameraAngle}
         onClose={() => setCameraModalOpen(false)}
         onCaptured={uploadCapturedAsset}
         onPickFromLibrary={() => addPhoto('library')}

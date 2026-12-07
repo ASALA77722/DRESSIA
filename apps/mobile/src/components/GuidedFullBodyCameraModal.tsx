@@ -9,34 +9,22 @@ import type { PickedImage } from '../utils/picker';
 import { pickImage } from '../utils/picker';
 import { Badge, Button, Card, Eyebrow, Row, Txt } from './ui';
 
-export type BodyAngleKey = 'front' | 'right' | 'back' | 'left';
-
-export const BODY_ANGLES: Array<{ key: BodyAngleKey; label: string; degrees: number }> = [
-  { key: 'front', label: 'Face', degrees: 0 },
-  { key: 'right', label: 'Profil droit', degrees: 90 },
-  { key: 'back', label: 'Dos', degrees: 180 },
-  { key: 'left', label: 'Profil gauche', degrees: 270 },
-];
-
 const TIMER_OPTIONS = [0, 3, 5, 10] as const;
 
 interface GuidedFullBodyCameraModalProps {
   visible: boolean;
-  initialAngle?: BodyAngleKey;
   onClose: () => void;
-  onCaptured: (asset: PickedImage, angle: BodyAngleKey) => Promise<void> | void;
+  onCaptured: (asset: PickedImage) => Promise<void> | void;
   onPickFromLibrary: () => Promise<void> | void;
 }
 
 export function GuidedFullBodyCameraModal({
   visible,
-  initialAngle = 'front',
   onClose,
   onCaptured,
   onPickFromLibrary,
 }: GuidedFullBodyCameraModalProps) {
   const { colors } = useTheme();
-  const [angle, setAngle] = useState<BodyAngleKey>(initialAngle);
   const [timerSec, setTimerSec] = useState<number>(5);
   const [countdown, setCountdown] = useState<number | null>(null);
   const [facing, setFacing] = useState<'user' | 'environment'>('user');
@@ -47,10 +35,6 @@ export function GuidedFullBodyCameraModal({
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
-
-  useEffect(() => {
-    setAngle(initialAngle);
-  }, [initialAngle, visible]);
 
   useEffect(() => {
     if (!visible) {
@@ -140,7 +124,7 @@ export function GuidedFullBodyCameraModal({
       uri,
       width,
       height,
-      fileName: `corps-${angle}.jpg`,
+      fileName: 'corps-face.jpg',
       mimeType: 'image/jpeg',
     } as PickedImage);
   }
@@ -162,7 +146,7 @@ export function GuidedFullBodyCameraModal({
       const asset = await pickImage('camera');
       if (!asset) return;
       setSubmitting(true);
-      await onCaptured(asset, angle);
+      await onCaptured(asset);
       onClose();
     } catch (err) {
       setCameraError(err instanceof Error ? err.message : 'Impossible d’ouvrir l’appareil photo.');
@@ -175,7 +159,7 @@ export function GuidedFullBodyCameraModal({
     if (!previewAsset) return;
     setSubmitting(true);
     try {
-      await onCaptured(previewAsset, angle);
+      await onCaptured(previewAsset);
       setPreviewAsset(null);
       onClose();
     } finally {
@@ -183,15 +167,13 @@ export function GuidedFullBodyCameraModal({
     }
   }
 
-  const currentAngleMeta = BODY_ANGLES.find((a) => a.key === angle) ?? BODY_ANGLES[0]!;
-
   return (
     <Modal visible={visible} animationType="slide" presentationStyle="fullScreen" onRequestClose={onClose}>
       <View style={[styles.backdrop, { backgroundColor: colors.background }]}>
         <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
           <Row style={styles.topBar}>
             <View style={{ flex: 1, gap: 2 }}>
-              <Eyebrow>CAPTURE GUIDÉE · CORPS ENTIER</Eyebrow>
+              <Eyebrow>CAPTURE GUIDÉE · CORPS ENTIER DE FACE</Eyebrow>
               <Txt variant="h2">Prenez-vous de la tête aux pieds</Txt>
             </View>
             <Pressable
@@ -204,7 +186,7 @@ export function GuidedFullBodyCameraModal({
             </Pressable>
           </Row>
 
-          {/* Bannière de confidentialité explicite demandée */}
+          {/* Bannière de confidentialité explicite */}
           <Card variant="accent" style={styles.privacyBanner}>
             <Row gap={SPACING.sm} style={{ alignItems: 'center' }}>
               <View style={[styles.lockCircle, { backgroundColor: colors.accentSoft, borderColor: colors.accentBorder }]}>
@@ -221,38 +203,12 @@ export function GuidedFullBodyCameraModal({
             </Row>
           </Card>
 
-          {/* Instructions de placement */}
+          {/* Instructions de placement de face */}
           <View style={styles.tipsRow}>
-            <Badge label="1. Reculez à ~2 m de la caméra" tone="accent" />
+            <Badge label="1. Reculez à ~2 m de face" tone="accent" />
             <Badge label="2. Tête et pieds bien visibles" tone="neutral" />
             <Badge label="3. Bras légèrement écartés" tone="neutral" />
           </View>
-
-          {/* Choix de l'angle pour pouvoir faire tourner son corps ensuite */}
-          <Row gap={SPACING.xs} style={{ flexWrap: 'wrap' }}>
-            {BODY_ANGLES.map((item) => {
-              const selected = angle === item.key;
-              return (
-                <Pressable
-                  key={item.key}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected }}
-                  onPress={() => setAngle(item.key)}
-                  style={[
-                    styles.pillChip,
-                    {
-                      borderColor: selected ? colors.accent : colors.border,
-                      backgroundColor: selected ? colors.accentSoft : colors.surface,
-                    },
-                  ]}
-                >
-                  <Txt variant="caption" color={selected ? colors.accent : colors.textMuted}>
-                    {`${item.label} (${item.degrees}°)`}
-                  </Txt>
-                </Pressable>
-              );
-            })}
-          </Row>
 
           {/* Zone caméra / aperçu avec silhouette tête-aux-pieds */}
           <View style={[styles.viewport, { borderColor: colors.accentBorder, backgroundColor: '#0C0C10' }]}>
@@ -277,10 +233,10 @@ export function GuidedFullBodyCameraModal({
               <View style={styles.placeholderCenter}>
                 <Camera size={34} color={colors.accent} />
                 <Txt variant="label" color="#F5F2EC" style={{ textAlign: 'center' }}>
-                  Cadrez-vous de la tête aux pieds
+                  Cadrez-vous de face, de la tête aux pieds
                 </Txt>
                 <Txt variant="caption" color="#B5B2AA" style={{ textAlign: 'center', maxWidth: 260 }}>
-                  {cameraError ?? 'Placez votre téléphone à hauteur du buste, reculez de 2 mètres puis lancez le cliché.'}
+                  {cameraError ?? 'Placez votre téléphone à hauteur du buste, reculez de 2 mètres face à l’objectif puis lancez le cliché.'}
                 </Txt>
               </View>
             )}
@@ -289,9 +245,7 @@ export function GuidedFullBodyCameraModal({
             {!previewAsset ? (
               <View pointerEvents="none" style={StyleSheet.absoluteFill}>
                 <Svg viewBox="0 0 300 400" width="100%" height="100%">
-                  {/* Ligne haut de tête */}
                   <Line x1="56" y1="30" x2="244" y2="30" stroke="#E292A6" strokeWidth="1.5" strokeDasharray="6 4" />
-                  {/* Silhouette corps entier */}
                   <Circle cx="150" cy="56" r="20" stroke="#E292A6" strokeWidth="1.8" strokeDasharray="5 4" fill="none" />
                   <Path
                     d="M114 96 C114 84 186 84 186 96 L204 178 L188 184 L178 134 L172 224 L184 364 L162 364 L152 246 L148 246 L138 364 L116 364 L128 224 L122 134 L112 184 L96 178 Z"
@@ -300,14 +254,13 @@ export function GuidedFullBodyCameraModal({
                     strokeDasharray="6 5"
                     fill="rgba(226, 146, 166, 0.06)"
                   />
-                  {/* Ligne pieds */}
                   <Ellipse cx="150" cy="368" rx="48" ry="8" stroke="#E292A6" strokeWidth="1.5" strokeDasharray="5 4" fill="none" />
                   <Line x1="56" y1="378" x2="244" y2="378" stroke="#E292A6" strokeWidth="1.5" strokeDasharray="6 4" />
                 </Svg>
 
                 <View style={styles.headGuidePill}>
                   <Txt variant="caption" color="#F5F2EC" style={styles.guideText}>
-                    Haut de la tête ici · {currentAngleMeta.label}
+                    Haut de la tête ici · De face
                   </Txt>
                 </View>
 
@@ -486,12 +439,6 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: 6,
-  },
-  pillChip: {
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: RADIUS.pill,
-    borderWidth: 1,
   },
   viewport: {
     width: '100%',

@@ -98,14 +98,14 @@ jest.mock('@/components/toast', () => ({ useToast: () => ({ show: mockToastShow 
 jest.mock('@/utils/dialog', () => ({ confirmDialog: (...args: unknown[]) => mockConfirmDialog(...args) }));
 jest.mock('@/utils/picker', () => ({ pickImage: jest.fn(), uploadImage: jest.fn() }));
 
-describe('studio interactif corps entier, caméra guidée, rotation et flèches', () => {
+describe('studio interactif corps entier de face, caméra guidée et flèches', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockConfirmDialog.mockResolvedValue(true);
     mockApiRequest.mockResolvedValue({ message: { content: 'Associez le chapeau feutre camel à vos bottes hautes.' }, job: { id: 'job-99' } });
   });
 
-  it('affiche la mention de chiffrement de bout en bout et ouvre la caméra guidée tête-aux-pieds', async () => {
+  it('affiche la mention de chiffrement de bout en bout et ouvre la caméra guidée de face tête-aux-pieds', async () => {
     await render(
       <ThemeProvider>
         <TryOnScreen />
@@ -116,23 +116,23 @@ describe('studio interactif corps entier, caméra guidée, rotation et flèches'
     await fireEvent.press(screen.getByRole('button', { name: 'Me prendre en photo (tête aux pieds)' }));
 
     await waitFor(() => expect(screen.getByText('Prenez-vous de la tête aux pieds')).toBeTruthy());
-    expect(screen.getByText('1. Reculez à ~2 m de la caméra')).toBeTruthy();
+    expect(screen.getByText('1. Reculez à ~2 m de face')).toBeTruthy();
     expect(screen.getByText('2. Tête et pieds bien visibles')).toBeTruthy();
+    expect(screen.getByText('Haut de la tête ici · De face')).toBeTruthy();
+    expect(screen.queryByText(/Profil droit|Profil gauche|Dos \(180°\)|360°/)).toBeNull();
   });
 
-  it('permet de faire tourner le corps et d’appuyer au bout des flèches (Choisir / Générer / Habillé)', async () => {
+  it('affiche uniquement la vue de face sans modes 360° et permet d’appuyer au bout des flèches (Choisir / Générer / Habillé)', async () => {
     await render(
       <ThemeProvider>
         <TryOnScreen />
       </ThemeProvider>
     );
 
-    expect(screen.getByText('0° · Face')).toBeTruthy();
-    await fireEvent.press(screen.getByRole('button', { name: 'Tourner le corps à droite' }));
-    expect(screen.getByText('45° · Profil droit')).toBeTruthy();
-    await fireEvent.press(screen.getByRole('button', { name: 'Dos (180°)' }));
-    expect(screen.getByText('180° · Dos')).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Faire un tour complet à 360°' })).toBeTruthy();
+    expect(screen.getByText('Vue de face')).toBeTruthy();
+    expect(screen.queryByText(/360°/)).toBeNull();
+    expect(screen.queryByRole('button', { name: /Tourner/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Profil droit|Dos/ })).toBeNull();
 
     // Appuyer au bout de la flèche Pieds -> choisir les bottes -> passer en mode Habillé -> lancer
     await fireEvent.press(screen.getByRole('button', { name: 'Zone Pieds : Pieds · Bottes' }));
