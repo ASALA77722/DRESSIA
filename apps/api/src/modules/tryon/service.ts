@@ -346,7 +346,10 @@ export class TryOnService {
     }
 
     const policy = parseRouting(await this.ctx.settings.getValue(ROUTING_SETTING_KEY, DEFAULT_ROUTING));
-    let primary = candidates[0]!;
+    // En mode Standard, si le fournisseur par défaut est un mode HD (> 1 crédit, ex. fashn-max en 2K),
+    // on préfère un fournisseur standard compatible (≤ 7,5 ¢) pour préserver les essais gratuits et le tarif 1 crédit.
+    const standardCandidate = candidates.find((p) => !p.localOnly && p.costPerGenerationCents <= 7.5);
+    let primary = candidates[0]!.costPerGenerationCents > 7.5 && standardCandidate ? standardCandidate : candidates[0]!;
     if (slots.length > 1 && policy.multiGarment) {
       const mg = candidates.find((p) => p.provider === policy.multiGarment);
       if (mg && caps(mg)!.multiGarment) primary = mg;
@@ -508,7 +511,7 @@ export class TryOnService {
           config: resolved.config,
           fetchImpl: this.ctx.fetchImpl,
           timeoutMs: Number(resolved.config.timeoutMs ?? 150_000),
-          pollIntervalMs: Number(resolved.config.pollIntervalMs ?? 2_500),
+          pollIntervalMs: Number(resolved.config.pollIntervalMs ?? 1_500),
           statusMinIntervalMs: Number(resolved.config.statusMinIntervalMs ?? 250),
           allowLocal: this.ctx.config.allowFakeTryOn,
         }

@@ -77,7 +77,7 @@ export const TRYON_CATALOG: TryOnCatalogEntry[] = [
     docsUrl: 'https://docs.fashn.ai/api-reference/tryon-v1-6',
     secretEnv: 'FASHN_API_KEY',
     secretLabel: 'Clé API FASHN',
-    defaultConfig: { model: FASHN_V16_MODEL, mode: 'balanced', moderationLevel: 'permissive', outputFormat: 'jpeg', creditPriceUsd: 0.075 },
+    defaultConfig: { model: FASHN_V16_MODEL, mode: 'quality', moderationLevel: 'permissive', outputFormat: 'jpeg', creditPriceUsd: 0.075 },
     models: [...FASHN_MODELS],
     blockedModels: {},
     deterministicSeed: true,

@@ -617,5 +617,49 @@ describe('essayage virtuel et crédits', () => {
     expect(created.statusCode).toBe(202);
     expect(created.json().job.status).toBe('succeeded');
     expect(created.json().job.resultUrl).toContain('/api/v1/files/');
+
+    // 5. Même avec fashn-max par défaut (Quality 2K), le mode Standard préserve fashn (1 crédit)
+    //    et le mode HD ou les chaussures utilisent fashn-max.
+    await server.ctx.providers.save(
+      'tryon',
+      'fashn-max',
+      { isEnabled: true, isDefault: true, secret: FASHN_KEY, config: { model: 'tryon-max', generationMode: 'quality', resolution: '2k', pollIntervalMs: 1, statusMinIntervalMs: 0 } },
+      null
+    );
+    await server.ctx.ledger.grant(userId, 10, 'purchase', 'test:max:grant10');
+    server.ctx.fetchImpl = fashnMock({ credits: 4 });
+    const hdMax = await server.app.inject({
+      method: 'POST',
+      url: '/api/v1/tryon',
+      remoteAddress: '10.0.0.100',
+      headers: auth(),
+      payload: { personFileId, garmentIds: [topId], quality: 'hd', confirm: true },
+    });
+    expect(hdMax.statusCode).toBe(202);
+    expect(hdMax.json().job.provider).toBe('fashn-max');
+    expect(hdMax.json().job.creditsCharged).toBe(4);
+
+    const shoesMax = await server.app.inject({
+      method: 'POST',
+      url: '/api/v1/tryon',
+      remoteAddress: '10.0.0.101',
+      headers: auth(),
+      payload: { personFileId, garmentIds: [shoesId], confirm: true },
+    });
+    expect(shoesMax.statusCode).toBe(202);
+    expect(shoesMax.json().job.provider).toBe('fashn-max');
+
+    server.ctx.fetchImpl = fashnMock({ credits: 1 });
+    const standardFallback = await server.app.inject({
+      method: 'POST',
+      url: '/api/v1/tryon',
+      remoteAddress: '10.0.0.102',
+      headers: auth(),
+      payload: { personFileId, garmentIds: [topId], quality: 'standard', confirm: true },
+    });
+    expect(standardFallback.statusCode).toBe(202);
+    expect(standardFallback.json().job.provider).toBe('fashn');
+    expect(standardFallback.json().job.creditsCharged).toBe(1);
+    await disable('fashn-max');
   });
 });
