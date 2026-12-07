@@ -174,7 +174,7 @@ export default function CreditsScreen() {
 
       {/* Carte Héro : Solde et essai gratuit unique */}
       <Card variant="accent" style={styles.heroCard}>
-        <Row style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+        <Row style={{ justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap' }} gap={8}>
           <Eyebrow>SOLDE DISPONIBLE</Eyebrow>
           <Badge
             label={
@@ -279,8 +279,8 @@ export default function CreditsScreen() {
                   </Row>
                 )}
 
-                <Row style={{ justifyContent: 'space-between', alignItems: 'flex-start', gap: 12 }}>
-                  <View style={{ flex: 1, gap: 6 }}>
+                <Row style={{ justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 12 }}>
+                  <View style={{ flexGrow: 1, flexShrink: 1, minWidth: 150, gap: 6 }}>
                     <Row gap={8}>
                       {best ? <Crown size={18} color={colors.accent} /> : null}
                       <Txt variant="h2">{plan.credits} crédits</Txt>

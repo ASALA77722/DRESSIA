@@ -1,8 +1,9 @@
 import { Image } from 'expo-image';
 import { Heart, Sparkles } from 'lucide-react-native';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { Platform, Pressable, StyleSheet, View, type ViewStyle } from 'react-native';
 import { absoluteUrl } from '../api/config';
 import type { Garment, Proposal } from '../api/types';
+import { useReducedMotion } from '../theme/motion';
 import { useTheme } from '../theme/ThemeProvider';
 import { RADIUS } from '../theme/tokens';
 import { Badge, Card, Row, Txt } from './ui';
@@ -17,6 +18,7 @@ export function RemoteImage({
   fallback?: string;
 }) {
   const { colors } = useTheme();
+  const reducedMotion = useReducedMotion();
   const source = absoluteUrl(uri);
   if (!source) {
     return (
@@ -30,7 +32,7 @@ export function RemoteImage({
       source={{ uri: source }}
       style={[styles.image, { backgroundColor: colors.surfaceAlt }, style]}
       contentFit="cover"
-      transition={180}
+      transition={reducedMotion ? 0 : 180}
     />
   );
 }
@@ -48,7 +50,11 @@ export function GarmentCard({
   width?: number;
   categoryLabel?: string;
 }) {
-  const { colors } = useTheme();
+  const { colors, isDark } = useTheme();
+  const webShadow =
+    Platform.OS === 'web'
+      ? ({ boxShadow: `0 6px 20px rgba(0,0,0,${isDark ? '0.28' : '0.05'})` } as unknown as ViewStyle)
+      : undefined;
   return (
     <Pressable
       onPress={onPress}
@@ -61,6 +67,7 @@ export function GarmentCard({
           opacity: pressed ? 0.9 : 1,
           transform: [{ scale: pressed ? 0.985 : 1 }],
         },
+        webShadow,
       ]}
     >
       <View style={styles.imageFrame}>

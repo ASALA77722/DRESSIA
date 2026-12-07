@@ -111,7 +111,7 @@ export default function ShoppingScreen() {
 
       {segment === 'search' ? (
         <>
-          <Row gap={SPACING.sm} style={{ alignItems: 'center' }}>
+          <Row gap={SPACING.sm} style={{ alignItems: 'center', flexWrap: 'wrap' }}>
             <Input
               placeholder="Rechercher un article, une matière…"
               value={query}
@@ -119,11 +119,11 @@ export default function ShoppingScreen() {
               onSubmitEditing={() => void search()}
               returnKeyType="search"
               leftIcon={<Search size={16} color={colors.textMuted} />}
-              style={{ flex: 1 }}
+              style={{ flex: 1, minWidth: 180 }}
             />
-            <Button label="Chercher" onPress={() => void search()} loading={loading} compact />
+            <Button label="Chercher" onPress={() => void search()} loading={loading} compact style={{ minHeight: 46, paddingHorizontal: 18 }} />
           </Row>
-          <Row gap={SPACING.sm}>
+          <Row gap={SPACING.sm} style={{ flexWrap: 'wrap' }}>
             <Button label="Par photo" variant="secondary" compact onPress={() => void searchByPhoto()} icon={<Camera size={15} color={colors.text} />} />
             <Button
               label={showFilters ? 'Masquer les filtres' : 'Filtres'}
@@ -225,7 +225,7 @@ export default function ShoppingScreen() {
                             <Txt variant="caption" color={colors.textMuted}>Prix précédent : {formatPrice(offer.previousPriceCents, offer.currency)}</Txt>
                           ) : null}
                           <Txt variant="caption" color={colors.textMuted}>{offer?.shopName ?? product.source}</Txt>
-                          <Row gap={SPACING.sm} style={{ marginTop: 6 }}>
+                          <Row gap={SPACING.sm} style={{ marginTop: 6, flexWrap: 'wrap' }}>
                             <Button label="Comparer" variant={compare.includes(product.id) ? 'primary' : 'secondary'} compact onPress={() => toggleCompare(product.id)} />
                             <Pressable accessibilityRole="button" accessibilityLabel="Favori" onPress={() => void toggleFavorite(product)} style={{ padding: 6 }}>
                               <Heart size={19} color={product.isFavorite ? colors.accent : colors.textMuted} fill={product.isFavorite ? colors.accent : 'transparent'} />
@@ -268,7 +268,7 @@ export default function ShoppingScreen() {
                   <Txt variant="caption" color={colors.textMuted}>
                     Vérifié le {new Date(offer?.sourceVerifiedAt ?? Date.now()).toLocaleDateString('fr-FR')}
                   </Txt>
-                  <Row gap={SPACING.sm} style={{ marginTop: 4 }}>
+                  <Row gap={SPACING.sm} style={{ marginTop: 4, flexWrap: 'wrap' }}>
                     <Button label="Voir" variant="secondary" compact onPress={() => router.push({ pathname: '/shopping/product', params: { id: product.id } })} />
                     {offer ? <Button label="Offre officielle" variant="ghost" compact onPress={() => void Linking.openURL(offer.offerUrl)} /> : null}
                   </Row>

@@ -187,8 +187,8 @@ export default function ProfileScreen() {
         <Txt variant="body" color={colors.textMuted}>
           Les recommandations s’appuient uniquement sur votre dressing (catégories, couleurs, favoris). Aucune caractéristique sensible n’est déduite de vos photos.
         </Txt>
-        <Row style={{ justifyContent: 'space-between' }}>
-          <Txt variant="label">Recommandations personnalisées</Txt>
+        <Row style={{ justifyContent: 'space-between', flexWrap: 'wrap' }} gap={SPACING.sm}>
+          <Txt variant="label" style={{ flexShrink: 1 }}>Recommandations personnalisées</Txt>
           <Chip
             label={preferences?.personalizationEnabled === false ? 'Désactivées' : 'Activées'}
             selected={preferences?.personalizationEnabled !== false}

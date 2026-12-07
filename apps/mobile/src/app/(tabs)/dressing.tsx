@@ -47,8 +47,10 @@ export default function DressingScreen() {
   const garments = useApiQuery<{ garments: Garment[] }>(['garments', query], `/wardrobe/garments${query}`);
   const outfits = useApiQuery<{ outfits: Outfit[] }>(['outfits'], '/wardrobe/outfits', { enabled: segment === 'outfits' });
 
-  const containerWidth = Math.min(width, 720);
-  const cardWidth = Math.max(140, (containerWidth - 36 - SPACING.sm) / 2);
+  const containerWidth = Math.min(width, 760);
+  const horizontalPad = width < 360 ? 28 : width >= 768 ? 48 : 36;
+  const columns = width >= 560 ? 3 : 2;
+  const cardWidth = Math.floor((containerWidth - horizontalPad - SPACING.sm * (columns - 1)) / columns);
 
   async function toggleFavorite(garment: Garment) {
     try {

@@ -33,15 +33,19 @@ export default function TabsLayout() {
           backgroundColor: colors.surface,
           borderTopColor: colors.border,
           borderTopWidth: StyleSheet.hairlineWidth,
-          height: 58 + bottomPad,
+          height: 60 + bottomPad,
           paddingTop: 8,
           paddingBottom: bottomPad,
+          paddingHorizontal: 8,
+        },
+        tabBarItemStyle: {
+          maxWidth: 160,
         },
         tabBarLabelStyle: {
           fontFamily: FONTS.semibold,
           fontSize: 10.5,
           letterSpacing: 0.3,
-          marginTop: 2,
+          marginTop: 3,
         },
       }}
     >

@@ -1,7 +1,7 @@
 import { useLocalSearchParams } from 'expo-router';
 import { Columns2 } from 'lucide-react-native';
 import { useEffect, useState } from 'react';
-import { ScrollView, useWindowDimensions, View } from 'react-native';
+import { ScrollView, View } from 'react-native';
 import { useApiQuery } from '@/api/hooks';
 import type { TryOnJob } from '@/api/types';
 import { RemoteImage, SimulatedBadge } from '@/components/garment';
@@ -13,7 +13,6 @@ import { RADIUS, SPACING } from '@/theme/tokens';
 export default function TryOnCompareScreen() {
   const params = useLocalSearchParams<{ a?: string; b?: string }>();
   const { colors } = useTheme();
-  const { width } = useWindowDimensions();
   const jobs = useApiQuery<{ jobs: TryOnJob[] }>(['tryon', 'jobs'], '/tryon');
   const done = (jobs.data?.jobs ?? []).filter((j) => j.status === 'succeeded' && j.resultUrl);
   const [a, setA] = useState<string | null>(params.a ?? null);
@@ -51,7 +50,6 @@ export default function TryOnCompareScreen() {
 
   const jobA = done.find((j) => j.id === a) ?? done[0]!;
   const jobB = done.find((j) => j.id === b && j.id !== jobA.id) ?? done.find((j) => j.id !== jobA.id)!;
-  const columnWidth = Math.max(140, (Math.min(width, 720) - 36 - SPACING.sm) / 2);
 
   const picker = (label: string, value: string, onChange: (id: string) => void) => (
     <View style={{ gap: 6 }}>
@@ -69,9 +67,9 @@ export default function TryOnCompareScreen() {
       <PageHeader eyebrow="STUDIO IA" title="Comparer deux essayages" />
       {picker('Premier essayage', jobA.id, chooseA)}
       {picker('Second essayage', jobB.id, chooseB)}
-      <Row gap={SPACING.sm} style={{ alignItems: 'flex-start' }}>
+      <Row gap={SPACING.sm} style={{ alignItems: 'stretch' }}>
         {[jobA, jobB].map((job) => (
-          <Card key={job.id} style={{ width: columnWidth, gap: 8, padding: 10 }}>
+          <Card key={job.id} style={{ flex: 1, minWidth: 0, gap: 8, padding: 10 }}>
             <View>
               <RemoteImage uri={job.resultUrl} style={{ width: '100%', aspectRatio: 3 / 4, borderRadius: RADIUS.sm }} />
               {job.simulated ? <SimulatedBadge /> : null}

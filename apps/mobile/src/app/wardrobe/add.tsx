@@ -133,7 +133,7 @@ export default function AddGarmentScreen() {
           <Txt variant="body" color={colors.textMuted} style={{ textAlign: 'center', maxWidth: 340 }}>
             Posez le vêtement à plat, bien éclairé. Le type, la catégorie et la couleur sont détectés automatiquement ; vous pourrez les corriger.
           </Txt>
-          <Row gap={SPACING.sm}>
+          <Row gap={SPACING.sm} style={{ flexWrap: 'wrap', justifyContent: 'center' }}>
             <Button label="Galerie" onPress={() => void choose('library')} icon={<ImageIcon size={17} color={colors.onAccent} />} />
             <Button label="Appareil photo" variant="secondary" onPress={() => void choose('camera')} icon={<Camera size={17} color={colors.text} />} />
           </Row>

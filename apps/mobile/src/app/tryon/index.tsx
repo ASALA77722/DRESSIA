@@ -60,7 +60,9 @@ export default function TryOnScreen() {
   const calls = selected.length ? (readyProvider?.multiGarment ? 1 : selected.length) : 0;
   const creditsPerCall = quality === 'hd' ? Math.max(2, readyProvider?.creditsPerGeneration ?? 2) : (readyProvider?.creditsPerGeneration ?? 1);
   const estimatedCents = calls * (readyProvider?.costPerGenerationCents ?? 0);
-  const tile = Math.max(96, (Math.min(width, 720) - 36 - SPACING.sm * 2) / 3);
+  const horizontalPad = width < 360 ? 28 : width >= 768 ? 48 : 36;
+  const cols = width >= 560 ? 4 : 3;
+  const tile = Math.floor((Math.min(width, 760) - horizontalPad - SPACING.sm * (cols - 1)) / cols);
 
   async function addPhoto(source: 'library' | 'camera') {
     try {

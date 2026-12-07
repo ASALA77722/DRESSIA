@@ -5,12 +5,12 @@ export interface AccentDef {
 }
 
 export const ACCENTS: AccentDef[] = [
-  { slug: 'rose', label: 'Rose couture', hex: '#DF8EA2' },
-  { slug: 'champagne', label: 'Champagne', hex: '#CBB28C' },
-  { slug: 'perle', label: 'Perle', hex: '#D6D2CC' },
-  { slug: 'prune', label: 'Prune', hex: '#9D6B9E' },
-  { slug: 'sauge', label: 'Sauge', hex: '#7A9E84' },
-  { slug: 'encre', label: 'Encre', hex: '#6B82B8' },
+  { slug: 'rose', label: 'Rose couture', hex: '#E292A6' },
+  { slug: 'champagne', label: 'Champagne', hex: '#CEB48E' },
+  { slug: 'perle', label: 'Perle', hex: '#DAD6CF' },
+  { slug: 'prune', label: 'Prune', hex: '#A471A5' },
+  { slug: 'sauge', label: 'Sauge', hex: '#7DA187' },
+  { slug: 'encre', label: 'Encre', hex: '#6E86BC' },
 ];
 
 export type ThemeMode = 'system' | 'light' | 'dark';
@@ -52,19 +52,19 @@ const LIGHT = {
 };
 
 const DARK = {
-  background: '#0A0A0D',
-  surface: '#131318',
-  surfaceAlt: '#1C1C24',
-  surfaceElevated: '#23232D',
-  border: '#262631',
-  borderSubtle: 'rgba(255, 255, 255, 0.06)',
-  text: '#F6F4F0',
-  textMuted: '#9894A2',
-  textSubtle: '#6E6A78',
-  danger: '#E06C75',
-  success: '#63B995',
+  background: '#08080B',
+  surface: '#111116',
+  surfaceAlt: '#191921',
+  surfaceElevated: '#21212B',
+  border: '#282835',
+  borderSubtle: 'rgba(255, 255, 255, 0.07)',
+  text: '#F5F2EC',
+  textMuted: '#9E99A8',
+  textSubtle: '#716C7C',
+  danger: '#E26E77',
+  success: '#65BA97',
   warning: '#C9A87C',
-  overlay: 'rgba(5, 5, 8, 0.72)',
+  overlay: 'rgba(5, 5, 8, 0.76)',
 };
 
 function luminance(hex: string): number {

@@ -11,10 +11,10 @@ import { resolve } from 'node:path';
 const htmlPath = resolve(import.meta.dirname, '../dist/index.html');
 let html = readFileSync(htmlPath, 'utf8');
 
-html = html.replace('<html lang="en">', '<html lang="fr" style="background-color:#0A0A0D;color-scheme:dark;">');
+html = html.replace('<html lang="en">', '<html lang="fr" style="background-color:#08080B;color-scheme:dark;">');
 html = html.replace(
   '<meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no" />',
-  '<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />'
+  '<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />'
 );
 
 const pwaHead = `
@@ -27,18 +27,31 @@ const pwaHead = `
     <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
     <style id="dressia-dark-base">
       html, body, #root {
-        background-color: #0A0A0D;
-        color: #F6F4F0;
-        overscroll-behavior: none;
+        background-color: #08080B;
+        color: #F5F2EC;
+        min-height: 100dvh;
+        height: 100%;
+        overscroll-behavior-y: none;
         -webkit-font-smoothing: antialiased;
         -moz-osx-font-smoothing: grayscale;
         -webkit-tap-highlight-color: transparent;
       }
       body {
+        margin: 0;
         padding-left: env(safe-area-inset-left);
         padding-right: env(safe-area-inset-right);
       }
-      input, textarea, select { outline: none; }
+      input, textarea, select {
+        outline: none;
+        font-size: 16px;
+      }
+      @media (prefers-reduced-motion: reduce) {
+        *, *::before, *::after {
+          animation-duration: 0.01ms !important;
+          animation-iteration-count: 1 !important;
+          transition-duration: 0.01ms !important;
+        }
+      }
     </style>
   </head>`;
 
