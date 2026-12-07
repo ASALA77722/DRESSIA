@@ -1,5 +1,5 @@
 import { useRouter } from 'expo-router';
-import { ArrowRight, Plus, Shirt, Sparkles, WandSparkles } from 'lucide-react-native';
+import { ArrowRight, Camera, Plus, Shirt, Sparkles, WandSparkles } from 'lucide-react-native';
 import { Pressable, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 import { apiRequest, errorMessage } from '@/api/client';
 import { useApiQuery } from '@/api/hooks';
@@ -76,29 +76,40 @@ export default function HomeScreen() {
             </View>
           </Row>
           <Txt variant="body" color={colors.textMuted}>
-            Essayez gratuitement avec vos 3 essayages offerts, découvrez le rendu DRESSIA sur vos tenues, puis achetez uniquement les crédits dont vous avez besoin.
+            1. Prenez-vous en photo de la tête aux pieds (chiffré de bout en bout) · 2. Touchez les flèches sur votre corps pour choisir, générer ou habiller.
           </Txt>
-          <TryOnExampleShowcase />
+
+          <View style={{ gap: SPACING.xs }}>
+            <Button
+              label="Mettre mon corps · Prendre ma photo"
+              onPress={() => router.push({ pathname: '/tryon', params: { action: 'camera' } })}
+              icon={<Camera size={17} color={colors.onAccent} />}
+            />
+            {data.quickActions.tryon.available ? (
+              <Button
+                label="Habiller mon corps (Atelier & flèches)"
+                onPress={() => router.push('/tryon')}
+                variant="secondary"
+                icon={<WandSparkles size={17} color={colors.text} />}
+              />
+            ) : (
+              <Banner
+                tone="warning"
+                title="Essayage IA non configuré"
+                message="Aucun fournisseur de génération n’est activé sur le serveur. L’essayage n’est pas disponible tant qu’il n’est pas configuré ; rien n’est simulé."
+              />
+            )}
+          </View>
+
           {freeExhaustedNoCredits ? (
             <Button
               label="Vos 3 essais offerts sont utilisés · Voir les packs (dès 1,99 €)"
               onPress={() => router.push('/profile/credits')}
-              variant="secondary"
+              variant="ghost"
             />
           ) : null}
-          {data.quickActions.tryon.available ? (
-            <Button
-              label="Essayer un vêtement"
-              onPress={() => router.push('/tryon')}
-              icon={<WandSparkles size={17} color={colors.onAccent} />}
-            />
-          ) : (
-            <Banner
-              tone="warning"
-              title="Essayage IA non configuré"
-              message="Aucun fournisseur de génération n’est activé sur le serveur. L’essayage n’est pas disponible tant qu’il n’est pas configuré ; rien n’est simulé."
-            />
-          )}
+
+          <TryOnExampleShowcase />
         </Card>
       </FadeInBlock>
 
