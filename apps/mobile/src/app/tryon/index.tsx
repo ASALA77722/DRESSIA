@@ -33,15 +33,20 @@ export default function TryOnScreen() {
   const router = useRouter();
   const toast = useToast();
   const queryClient = useQueryClient();
-  const params = useLocalSearchParams<{ garmentId?: string }>();
+  const params = useLocalSearchParams<{ garmentId?: string; action?: string }>();
   const { width } = useWindowDimensions();
   const [personFileId, setPersonFileId] = useState<string | null>(null);
   const [selected, setSelected] = useState<string[]>(params.garmentId ? [params.garmentId] : []);
   const [quality, setQuality] = useState<'standard' | 'hd'>('standard');
   const [launching, setLaunching] = useState(false);
   const [uploading, setUploading] = useState(false);
-  const [cameraModalOpen, setCameraModalOpen] = useState(false);
+  const [cameraModalOpen, setCameraModalOpen] = useState(params.action === 'camera');
   const [cameraAngle, setCameraAngle] = useState<BodyAngleKey>('front');
+  const [showExamples, setShowExamples] = useState(false);
+
+  useEffect(() => {
+    if (params.action === 'camera') setCameraModalOpen(true);
+  }, [params.action]);
 
   const status = useApiQuery<TryOnStatus>(['tryon', 'status'], '/tryon/status');
   const photos = useApiQuery<{ photos: PersonPhoto[] }>(['tryon', 'photos'], '/tryon/photos');
@@ -202,11 +207,8 @@ export default function TryOnScreen() {
         </Card>
       )}
 
-      <SectionTitle>1. Votre photo (tête aux pieds)</SectionTitle>
-      <Card style={{ gap: SPACING.sm }}>
-        <TryOnExampleShowcase compact />
-      </Card>
-      <Card variant="accent" style={{ gap: SPACING.xs, padding: 12 }}>
+      <SectionTitle>1. Mettre mon corps (tête aux pieds)</SectionTitle>
+      <Card variant="accent" style={{ gap: SPACING.sm, padding: 14 }}>
         <Row gap={SPACING.xs} style={{ alignItems: 'center' }}>
           <Lock size={15} color={colors.accent} />
           <Txt variant="label" color={colors.accent}>
@@ -214,14 +216,23 @@ export default function TryOnScreen() {
           </Txt>
         </Row>
         <Txt variant="caption" color={colors.textMuted}>
-          Éloignez-vous d’environ 2 mètres de la caméra pour vous cadrer de la tête aux pieds. Vos photos restent strictement privées.
+          Éloignez-vous d’environ 2 mètres pour cadrer votre corps entier de la tête aux pieds, puis touchez les flèches ci-dessous pour vous habiller.
         </Txt>
-        <Button
-          label="Me prendre en photo (tête aux pieds)"
-          compact
-          onPress={() => openGuidedCamera('front')}
-          icon={<Camera size={15} color={colors.onAccent} />}
-        />
+        <Row gap={SPACING.sm} style={{ flexWrap: 'wrap' }}>
+          <Button
+            label="Me prendre en photo (tête aux pieds)"
+            onPress={() => openGuidedCamera('front')}
+            style={{ flex: 1, minWidth: 200 }}
+            icon={<Camera size={16} color={colors.onAccent} />}
+          />
+          <Button
+            label="Choisir une photo"
+            variant="secondary"
+            loading={uploading}
+            onPress={() => void addPhoto('library')}
+            icon={<Plus size={16} color={colors.text} />}
+          />
+        </Row>
       </Card>
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: SPACING.sm }}>
         {(photos.data?.photos ?? []).map((photo) => {
@@ -283,6 +294,20 @@ export default function TryOnScreen() {
         onCaptured={uploadCapturedAsset}
         onPickFromLibrary={() => addPhoto('library')}
       />
+
+      <Row style={{ justifyContent: 'center' }}>
+        <Button
+          label={showExamples ? 'Masquer les exemples avant/après' : 'Voir des exemples avant/après (4 profils)'}
+          variant="ghost"
+          compact
+          onPress={() => setShowExamples((v) => !v)}
+        />
+      </Row>
+      {showExamples ? (
+        <Card style={{ gap: SPACING.sm }}>
+          <TryOnExampleShowcase compact />
+        </Card>
+      ) : null}
 
       <SectionTitle>2. Vêtements à essayer</SectionTitle>
       {garments.isLoading ? (

@@ -1,11 +1,11 @@
 import { Tabs } from 'expo-router';
-import { Home, Shirt, ShoppingBag, User } from 'lucide-react-native';
+import { Home, Shirt, ShoppingBag, User, WandSparkles } from 'lucide-react-native';
 import { StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '@/theme/ThemeProvider';
 import { FONTS, RADIUS } from '@/theme/tokens';
 
-/** Quatre onglets épurés : Accueil, Dressing, Shopping, Profil, respectant les zones sûres iPhone. */
+/** Cinq onglets épurés : Accueil, Habiller, Dressing, Shopping, Profil, respectant les zones sûres iPhone. */
 export default function TabsLayout() {
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
@@ -52,6 +52,10 @@ export default function TabsLayout() {
       <Tabs.Screen
         name="index"
         options={{ title: 'Accueil', tabBarIcon: ({ focused }) => renderIcon(Home, focused, focused ? colors.accent : colors.textMuted) }}
+      />
+      <Tabs.Screen
+        name="essayer"
+        options={{ title: 'Habiller', tabBarIcon: ({ focused }) => renderIcon(WandSparkles, focused, focused ? colors.accent : colors.textMuted) }}
       />
       <Tabs.Screen
         name="dressing"
