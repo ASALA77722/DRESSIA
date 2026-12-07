@@ -1,26 +1,22 @@
-import { Camera, Check, Lock, Plus, Shirt, Sparkles, WandSparkles } from 'lucide-react-native';
+import { Image } from 'expo-image';
+import { Camera, Check, Lock, Plus, RotateCcw, RotateCw, Shirt, Sparkles, WandSparkles } from 'lucide-react-native';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { PanResponder, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
-import Svg, { Circle, G, Line, Polygon } from 'react-native-svg';
+import { Animated, Easing, PanResponder, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
+import Svg, { Circle, Ellipse, G, Line, Polygon } from 'react-native-svg';
 import { apiRequest, errorMessage } from '../api/client';
 import type { Garment, PersonPhoto } from '../api/types';
 import { useTheme } from '../theme/ThemeProvider';
 import { RADIUS, SPACING } from '../theme/tokens';
-import { Body3DViewport, type Equipped3DClothing } from './Body3DViewport';
-import { BODY_ANGLES, type BodyAngleKey } from './GuidedFullBodyCameraModal';
+import type { BodyAngleKey } from './GuidedFullBodyCameraModal';
+import { BODY_ANGLES } from './GuidedFullBodyCameraModal';
 import { RemoteImage } from './garment';
-import { RotationRoulette } from './RotationRoulette';
 import { Badge, Button, Card, Eyebrow, Row, Txt } from './ui';
+
+const DEMO_WOMAN = require('../../assets/images/tryon-woman-before.jpg');
+const DEMO_MAN = require('../../assets/images/tryon-man-before.jpg');
 
 export type BodyZoneId = 'head' | 'neck' | 'torso' | 'legs' | 'feet';
 export type ZoneActionMode = 'choose' | 'generate' | 'dressed';
-
-const SKIN_TONES = [
-  { id: 'light', label: 'Claire', hex: '#E8C1A8' },
-  { id: 'tan', label: 'Dorée', hex: '#D5A17E' },
-  { id: 'amber', label: 'Ambrée', hex: '#9C6445' },
-  { id: 'deep', label: 'Ébène', hex: '#5E3824' },
-] as const;
 
 interface ZoneConfig {
   id: BodyZoneId;
@@ -46,7 +42,7 @@ export const BODY_ZONES: ZoneConfig[] = [
     description: 'Chapeau feutre, casquette, béret ou lunettes de soleil.',
     side: 'right',
     topPct: 6,
-    anchor: { x: 160, y: 48 },
+    anchor: { x: 160, y: 46 },
     tip: { x: 232, y: 36 },
     slots: ['accessory'],
     keywords: ['chapeau', 'hat', 'casquette', 'béret', 'bonnet', 'lunette'],
@@ -74,8 +70,8 @@ export const BODY_ZONES: ZoneConfig[] = [
     description: 'Blazer structuré, manteau long, chemise, t-shirt ou pull.',
     side: 'right',
     topPct: 37,
-    anchor: { x: 162, y: 158 },
-    tip: { x: 232, y: 158 },
+    anchor: { x: 162, y: 162 },
+    tip: { x: 232, y: 162 },
     slots: ['top', 'outerwear', 'dress'],
     keywords: ['veste', 'blazer', 'manteau', 'chemise', 'pull', 't-shirt', 'haut', 'robe'],
     presets: ['Blazer structuré noir', 'Manteau camel long', 'Chemise soie ivoire', 'Pull col roulé crème'],
@@ -88,8 +84,8 @@ export const BODY_ZONES: ZoneConfig[] = [
     description: 'Pantalon tailleur, jean droit, jupe midi ou robe.',
     side: 'left',
     topPct: 60,
-    anchor: { x: 156, y: 260 },
-    tip: { x: 86, y: 260 },
+    anchor: { x: 156, y: 262 },
+    tip: { x: 86, y: 262 },
     slots: ['bottom', 'dress'],
     keywords: ['pantalon', 'jean', 'jupe', 'short', 'robe'],
     presets: ['Pantalon tailleur noir', 'Jean brut coupe droite', 'Jupe midi satinée', 'Pantalon lin beige'],
@@ -102,8 +98,8 @@ export const BODY_ZONES: ZoneConfig[] = [
     description: 'Bottes hautes, bottines Chelsea, escarpins ou baskets cuir.',
     side: 'right',
     topPct: 83,
-    anchor: { x: 160, y: 366 },
-    tip: { x: 232, y: 356 },
+    anchor: { x: 160, y: 368 },
+    tip: { x: 232, y: 358 },
     slots: ['shoes'],
     keywords: ['botte', 'bottine', 'chaussure', 'basket', 'escarpin', 'mocassin'],
     presets: ['Bottes hautes cuir noir', 'Chelsea boots vernies', 'Baskets cuir minimalistes', 'Escarpins camel'],
@@ -124,7 +120,7 @@ interface InteractiveBodyStudioProps {
 }
 
 function normalizeAngle(deg: number): number {
-  const mod = Math.round(deg) % 360;
+  const mod = deg % 360;
   return mod < 0 ? mod + 360 : mod;
 }
 
@@ -150,14 +146,6 @@ function arrowHeadPoints(from: { x: number; y: number }, to: { x: number; y: num
   return `${to.x},${to.y} ${backX + px * 4.5},${backY + py * 4.5} ${backX - px * 4.5},${backY - py * 4.5}`;
 }
 
-function garmentMatchesZone(garment: Garment, zone: ZoneConfig): boolean {
-  const nameLower = `${garment.name} ${garment.category} ${garment.type ?? ''}`.toLowerCase();
-  const kwMatch = zone.keywords.some((kw) => nameLower.includes(kw));
-  if (kwMatch) return true;
-  if (zone.id === 'head' || zone.id === 'neck') return garment.slot === 'accessory' && zone.id === 'head';
-  return zone.slots.includes(garment.slot);
-}
-
 export function InteractiveBodyStudio({
   photos,
   selectedPersonFileId,
@@ -173,12 +161,9 @@ export function InteractiveBodyStudio({
   const { colors } = useTheme();
   const [rotationDeg, setRotationDeg] = useState(0);
   const [spinning360, setSpinning360] = useState(false);
-  const spinTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
-
-  const [viewMode, setViewMode] = useState<'3d' | 'photo'>('3d');
-  const [morphology, setMorphology] = useState<'woman' | 'man'>('woman');
-  const [skinToneId, setSkinToneId] = useState<(typeof SKIN_TONES)[number]['id']>('tan');
-
+  const spinAnim = useRef(new Animated.Value(0)).current;
+  const continuousDegRef = useRef(0);
+  const [demoGender, setDemoGender] = useState<'woman' | 'man'>('woman');
   const [activeZone, setActiveZone] = useState<BodyZoneId>('head');
   const [actionMode, setActionMode] = useState<ZoneActionMode>('choose');
   const [showAllGarments, setShowAllGarments] = useState(false);
@@ -189,87 +174,144 @@ export function InteractiveBodyStudio({
   const [generateError, setGenerateError] = useState<string | null>(null);
 
   const dragStartDeg = useRef(0);
-  const rotationRef = useRef(0);
-  rotationRef.current = rotationDeg;
-
-  function stopSpin() {
-    if (spinTimerRef.current) {
-      clearInterval(spinTimerRef.current);
-      spinTimerRef.current = null;
-    }
-    setSpinning360(false);
-  }
-
-  useEffect(() => stopSpin, []);
-
   const panResponder = useRef(
     PanResponder.create({
       onMoveShouldSetPanResponder: (_evt, gesture) => Math.abs(gesture.dx) > 8 && Math.abs(gesture.dy) < 25,
       onPanResponderGrant: () => {
-        stopSpin();
-        dragStartDeg.current = rotationRef.current;
+        spinAnim.stopAnimation();
+        setSpinning360(false);
+        dragStartDeg.current = continuousDegRef.current;
       },
       onPanResponderMove: (_evt, gesture) => {
-        setRotationDeg(normalizeAngle(dragStartDeg.current + gesture.dx * 1.1));
+        const next = Math.round(dragStartDeg.current + gesture.dx * 1.1);
+        continuousDegRef.current = next;
+        spinAnim.setValue(next);
+        setRotationDeg(normalizeAngle(next));
       },
     })
   ).current;
 
-  function setAngle(deg: number) {
-    stopSpin();
-    setRotationDeg(normalizeAngle(deg));
+  function rotateBy(delta: number) {
+    spinAnim.stopAnimation();
+    setSpinning360(false);
+    const target = continuousDegRef.current + delta;
+    continuousDegRef.current = target;
+    setRotationDeg(normalizeAngle(target));
+    Animated.timing(spinAnim, {
+      toValue: target,
+      duration: 360,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: true,
+    }).start();
   }
 
-  function rotateBy(delta: number) {
-    stopSpin();
-    setRotationDeg((prev) => normalizeAngle(prev + delta));
+  function rotateToPreset(targetDeg: number) {
+    spinAnim.stopAnimation();
+    setSpinning360(false);
+    const currentNorm = normalizeAngle(continuousDegRef.current);
+    let delta = targetDeg - currentNorm;
+    if (delta > 180) delta -= 360;
+    if (delta < -180) delta += 360;
+    const target = continuousDegRef.current + delta;
+    continuousDegRef.current = target;
+    setRotationDeg(normalizeAngle(targetDeg));
+    Animated.timing(spinAnim, {
+      toValue: target,
+      duration: 420,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: true,
+    }).start();
   }
 
   function triggerFull360Spin() {
-    stopSpin();
+    spinAnim.stopAnimation();
     setSpinning360(true);
-    let steps = 0;
-    const totalSteps = 60;
-    const startDeg = rotationRef.current;
-    spinTimerRef.current = setInterval(() => {
-      steps += 1;
-      setRotationDeg(normalizeAngle(startDeg + (steps / totalSteps) * 360));
-      if (steps >= totalSteps) {
-        stopSpin();
-      }
-    }, 36);
+    const start = continuousDegRef.current;
+    const target = start + 360;
+    continuousDegRef.current = target;
+    const subId = spinAnim.addListener(({ value }) => {
+      setRotationDeg(normalizeAngle(Math.round(value)));
+    });
+    Animated.timing(spinAnim, {
+      toValue: target,
+      duration: 2200,
+      easing: Easing.inOut(Easing.ease),
+      useNativeDriver: true,
+    }).start(() => {
+      spinAnim.removeListener(subId);
+      const norm = normalizeAngle(target);
+      continuousDegRef.current = norm;
+      spinAnim.setValue(norm);
+      setRotationDeg(norm);
+      setSpinning360(false);
+    });
   }
+
+  useEffect(() => {
+    return () => {
+      spinAnim.stopAnimation();
+    };
+  }, [spinAnim]);
 
   const angleKey = closestAngleKey(rotationDeg);
   const angleMeta = BODY_ANGLES.find((a) => a.key === angleKey) ?? BODY_ANGLES[0]!;
 
+  // Photo correspondant à l'angle si l'utilisateur l'a prise, sinon photo sélectionnée.
   const activePhoto = useMemo(() => {
     const byAngle = photos.find((p) => p.label.toLowerCase().includes(angleMeta.label.toLowerCase()));
     if (byAngle) return byAngle;
     return photos.find((p) => p.fileId === selectedPersonFileId) ?? photos[0] ?? null;
   }, [angleMeta.label, photos, selectedPersonFileId]);
 
+  const frontPhoto = useMemo(
+    () => photos.find((p) => p.label.toLowerCase().includes('face')) ?? photos.find((p) => p.fileId === selectedPersonFileId) ?? photos[0] ?? null,
+    [photos, selectedPersonFileId]
+  );
+
+  const backPhoto = useMemo(
+    () => photos.find((p) => p.label.toLowerCase().includes('dos')) ?? null,
+    [photos]
+  );
+
+  const usingAngleSpecificPhoto = useMemo(
+    () => Boolean(photos.find((p) => p.label.toLowerCase().includes(angleMeta.label.toLowerCase()))),
+    [angleMeta.label, photos]
+  );
+
+  // Interpolation 360° complète pour les faces avant (0°..360°) et arrière (180°..540°).
+  const frontRotateY = useMemo(
+    () =>
+      spinAnim.interpolate({
+        inputRange: [-3600, 3600],
+        outputRange: ['-3600deg', '3600deg'],
+      }),
+    [spinAnim]
+  );
+  const backRotateY = useMemo(
+    () =>
+      spinAnim.interpolate({
+        inputRange: [-3600, 3600],
+        outputRange: ['-3420deg', '3780deg'],
+      }),
+    [spinAnim]
+  );
+  const turntableRotateZ = useMemo(
+    () =>
+      spinAnim.interpolate({
+        inputRange: [-3600, 3600],
+        outputRange: ['-3600deg', '3600deg'],
+      }),
+    [spinAnim]
+  );
+  const isEdgeOnRest = !spinning360 && !usingAngleSpecificPhoto && (rotationDeg === 90 || rotationDeg === 270);
+  const edgeOnDisplayDeg = rotationDeg === 90 ? '68deg' : '-68deg';
+
   const currentZone = BODY_ZONES.find((z) => z.id === activeZone) ?? BODY_ZONES[0]!;
-  const skinToneHex = (SKIN_TONES.find((s) => s.id === skinToneId) ?? SKIN_TONES[1]).hex;
 
   const selectedGarments = useMemo(
     () => garments.filter((g) => selectedGarmentIds.includes(g.id)),
     [garments, selectedGarmentIds]
   );
-
-  // Construire les vêtements 3D portés sur le mannequin 3D selon les choix / idées
-  const equipped3D = useMemo<Equipped3DClothing>(() => {
-    const out: Equipped3DClothing = {};
-    for (const zone of BODY_ZONES) {
-      const g = selectedGarments.find((item) => garmentMatchesZone(item, zone));
-      if (g) {
-        out[zone.id] = { label: g.name, colorHex: g.colorHex };
-      } else if (zoneIdeas[zone.id]) {
-        out[zone.id] = { label: zoneIdeas[zone.id]!, colorHex: null };
-      }
-    }
-    return out;
-  }, [selectedGarments, zoneIdeas]);
 
   const matchingGarmentsForZone = useMemo(() => {
     if (showAllGarments) return garments;
@@ -282,7 +324,12 @@ export function InteractiveBodyStudio({
   }, [currentZone, garments, showAllGarments]);
 
   function equippedLabelForZone(zone: ZoneConfig): string | null {
-    return equipped3D[zone.id]?.label ?? null;
+    const g = selectedGarments.find((item) => {
+      const nameLower = `${item.name} ${item.category} ${item.type ?? ''}`.toLowerCase();
+      return zone.slots.includes(item.slot) || zone.keywords.some((kw) => nameLower.includes(kw));
+    });
+    if (g) return g.name;
+    return zoneIdeas[zone.id] ?? null;
   }
 
   function handleSelectArrowZone(zoneId: BodyZoneId) {
@@ -317,8 +364,8 @@ export function InteractiveBodyStudio({
     <Card style={styles.root}>
       <Row style={styles.headerRow} gap={SPACING.sm}>
         <View style={{ flex: 1, gap: 2 }}>
-          <Eyebrow>ATELIER 3D INTERACTIF · 360°</Eyebrow>
-          <Txt variant="h2">Tournez votre corps en 3D et habillez chaque zone</Txt>
+          <Eyebrow>ATELIER INTERACTIF · CORPS ENTIER 360°</Eyebrow>
+          <Txt variant="h2">Touchez une flèche pour habiller chaque zone</Txt>
         </View>
         <Badge label={`${rotationDeg}° · ${angleMeta.label}`} tone="accent" />
       </Row>
@@ -330,134 +377,135 @@ export function InteractiveBodyStudio({
         </Txt>
       </Row>
 
-      {/* Sélecteur Vue 3D réelle vs Ma photo 2D + Morphologie & Carnation */}
-      <View style={{ gap: 8 }}>
-        <Row style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: 6 }}>
+      {/* Si pas de photo perso encore, bascule rapide modèle Femme/Homme + bouton photo guidée */}
+      {!activePhoto ? (
+        <Row style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: SPACING.xs }}>
           <Row gap={6}>
             <Pressable
               accessibilityRole="button"
-              accessibilityState={{ selected: viewMode === '3d' }}
-              onPress={() => setViewMode('3d')}
+              onPress={() => setDemoGender('woman')}
               style={[
                 styles.smallChip,
                 {
-                  borderColor: viewMode === '3d' ? colors.accent : colors.border,
-                  backgroundColor: viewMode === '3d' ? colors.accentSoft : colors.surfaceAlt,
+                  borderColor: demoGender === 'woman' ? colors.accent : colors.border,
+                  backgroundColor: demoGender === 'woman' ? colors.accentSoft : colors.surfaceAlt,
                 },
               ]}
             >
-              <Txt variant="caption" color={viewMode === '3d' ? colors.accent : colors.textMuted}>
-                Corps 3D (360°)
+              <Txt variant="caption" color={demoGender === 'woman' ? colors.accent : colors.textMuted}>
+                Aperçu Femme
               </Txt>
             </Pressable>
             <Pressable
               accessibilityRole="button"
-              accessibilityState={{ selected: viewMode === 'photo' }}
-              onPress={() => setViewMode('photo')}
+              onPress={() => setDemoGender('man')}
               style={[
                 styles.smallChip,
                 {
-                  borderColor: viewMode === 'photo' ? colors.accent : colors.border,
-                  backgroundColor: viewMode === 'photo' ? colors.accentSoft : colors.surfaceAlt,
+                  borderColor: demoGender === 'man' ? colors.accent : colors.border,
+                  backgroundColor: demoGender === 'man' ? colors.accentSoft : colors.surfaceAlt,
                 },
               ]}
             >
-              <Txt variant="caption" color={viewMode === 'photo' ? colors.accent : colors.textMuted}>
-                {activePhoto ? 'Ma photo réelle' : 'Ajouter ma photo'}
+              <Txt variant="caption" color={demoGender === 'man' ? colors.accent : colors.textMuted}>
+                Aperçu Homme
               </Txt>
             </Pressable>
           </Row>
-
-          {viewMode === '3d' ? (
-            <Row gap={6}>
-              <Pressable
-                accessibilityRole="button"
-                onPress={() => setMorphology('woman')}
-                style={[
-                  styles.smallChip,
-                  {
-                    borderColor: morphology === 'woman' ? colors.accent : colors.border,
-                    backgroundColor: morphology === 'woman' ? colors.accentSoft : colors.surfaceAlt,
-                  },
-                ]}
-              >
-                <Txt variant="caption" color={morphology === 'woman' ? colors.accent : colors.textMuted}>
-                  Femme
-                </Txt>
-              </Pressable>
-              <Pressable
-                accessibilityRole="button"
-                onPress={() => setMorphology('man')}
-                style={[
-                  styles.smallChip,
-                  {
-                    borderColor: morphology === 'man' ? colors.accent : colors.border,
-                    backgroundColor: morphology === 'man' ? colors.accentSoft : colors.surfaceAlt,
-                  },
-                ]}
-              >
-                <Txt variant="caption" color={morphology === 'man' ? colors.accent : colors.textMuted}>
-                  Homme
-                </Txt>
-              </Pressable>
-            </Row>
-          ) : null}
-        </Row>
-
-        {viewMode === '3d' ? (
-          <Row gap={6} style={{ alignItems: 'center', flexWrap: 'wrap' }}>
-            <Txt variant="caption" color={colors.textMuted}>
-              Carnation :
-            </Txt>
-            {SKIN_TONES.map((tone) => {
-              const selected = skinToneId === tone.id;
-              return (
-                <Pressable
-                  key={tone.id}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Carnation ${tone.label}`}
-                  accessibilityState={{ selected }}
-                  onPress={() => setSkinToneId(tone.id)}
-                  style={[
-                    styles.toneDotWrap,
-                    {
-                      borderColor: selected ? colors.accent : colors.border,
-                    },
-                  ]}
-                >
-                  <View style={[styles.toneDot, { backgroundColor: tone.hex }]} />
-                </Pressable>
-              );
-            })}
-          </Row>
-        ) : null}
-      </View>
-
-      {/* Scène centrale : vrai modèle 3D WebGL (ou photo réelle) + flèches interactives */}
-      <View {...panResponder.panHandlers} style={[styles.stageBox, { borderColor: colors.border, backgroundColor: '#101016' }]}>
-        {viewMode === '3d' ? (
-          <Body3DViewport
-            rotationDeg={rotationDeg}
-            morphology={morphology}
-            skinToneHex={skinToneHex}
-            equipped={equipped3D}
+          <Button
+            label="Me prendre en photo (tête aux pieds)"
+            compact
+            onPress={() => onOpenGuidedCamera('front')}
+            icon={<Camera size={14} color={colors.onAccent} />}
           />
-        ) : activePhoto ? (
-          <RemoteImage uri={activePhoto.file.signedUrl} style={styles.bodyPhoto} />
+        </Row>
+      ) : null}
+
+      {/* Scène centrale : silhouette / photo rotative 360° + flèches anatomiques + boutons au bout des flèches */}
+      <View {...panResponder.panHandlers} style={[styles.stageBox, { borderColor: colors.border, backgroundColor: '#101016' }]}>
+        {usingAngleSpecificPhoto && !spinning360 && angleKey !== 'front' && activePhoto ? (
+          <View style={styles.bodyTransformWrap}>
+            <RemoteImage uri={activePhoto.file.signedUrl} style={styles.bodyPhoto} />
+          </View>
         ) : (
-          <View style={styles.emptyPhotoCenter}>
-            <Camera size={32} color={colors.accent} />
-            <Txt variant="label" color="#F5F2EC" style={{ textAlign: 'center' }}>
-              Prenez votre photo pour le rendu IA final
-            </Txt>
-            <Button
-              label="Me prendre en photo (tête aux pieds)"
-              compact
-              onPress={() => onOpenGuidedCamera('front')}
-              icon={<Camera size={14} color={colors.onAccent} />}
-            />
+          <View style={styles.bodyTransformWrap}>
+            {/* Face avant (0°..360°) */}
+            <Animated.View
+              style={[
+                StyleSheet.absoluteFill,
+                {
+                  backfaceVisibility: 'hidden',
+                  transform: [{ perspective: 950 }, { rotateY: isEdgeOnRest ? edgeOnDisplayDeg : frontRotateY }],
+                },
+              ]}
+            >
+              {frontPhoto ? (
+                <RemoteImage uri={frontPhoto.file.signedUrl} style={styles.bodyPhoto} />
+              ) : (
+                <Image
+                  source={demoGender === 'woman' ? DEMO_WOMAN : DEMO_MAN}
+                  style={styles.bodyPhoto}
+                  contentFit="contain"
+                  accessibilityLabel="Silhouette corps entier interactive face"
+                />
+              )}
+            </Animated.View>
+
+            {/* Face arrière (180°..540°) pour une vraie rotation 360° continue */}
+            <Animated.View
+              style={[
+                StyleSheet.absoluteFill,
+                {
+                  backfaceVisibility: 'hidden',
+                  transform: [
+                    { perspective: 950 },
+                    { rotateY: isEdgeOnRest ? (rotationDeg === 90 ? '-112deg' : '112deg') : backRotateY },
+                  ],
+                },
+              ]}
+            >
+              {backPhoto ? (
+                <RemoteImage uri={backPhoto.file.signedUrl} style={styles.bodyPhoto} />
+              ) : frontPhoto ? (
+                <View style={[styles.bodyPhoto, { opacity: 0.72 }]}>
+                  <RemoteImage uri={frontPhoto.file.signedUrl} style={styles.bodyPhoto} />
+                </View>
+              ) : (
+                <View style={[styles.bodyPhoto, { opacity: 0.72 }]}>
+                  <Image
+                    source={demoGender === 'woman' ? DEMO_WOMAN : DEMO_MAN}
+                    style={styles.bodyPhoto}
+                    contentFit="contain"
+                    accessibilityLabel="Silhouette corps entier interactive dos"
+                  />
+                </View>
+              )}
+              {!backPhoto ? (
+                <View style={styles.backBadge}>
+                  <Txt variant="caption" color="#F5F2EC" style={{ fontSize: 11 }}>
+                    Vue dos · 180°
+                  </Txt>
+                </View>
+              ) : null}
+            </Animated.View>
           </View>
         )}
+
+        {/* Plateau rotatif 360° aux pieds */}
+        <View pointerEvents="none" style={styles.turntableWrap}>
+          <Animated.View
+            style={{
+              width: 110,
+              height: 110,
+              transform: [{ perspective: 600 }, { rotateX: '72deg' }, { rotateZ: turntableRotateZ }],
+            }}
+          >
+            <Svg viewBox="0 0 110 110" width="110" height="110">
+              <Ellipse cx="55" cy="55" rx="48" ry="48" stroke="rgba(226, 146, 166, 0.45)" strokeWidth="2.5" strokeDasharray="8 6" fill="none" />
+              <Circle cx="55" cy="7" r="5" fill="#E292A6" />
+            </Svg>
+          </Animated.View>
+        </View>
 
         {/* Flèches SVG pointant vers chaque zone du corps */}
         <View pointerEvents="none" style={StyleSheet.absoluteFill}>
@@ -531,19 +579,86 @@ export function InteractiveBodyStudio({
         })}
       </View>
 
-      {/* Roulette circulaire interactive 360° pour faire tourner le corps en 3D */}
-      <RotationRoulette
-        rotationDeg={rotationDeg}
-        angleLabel={angleMeta.label}
-        spinning360={spinning360}
-        onChangeDeg={setAngle}
-        onRotateBy={rotateBy}
-        onTriggerSpin360={triggerFull360Spin}
-      />
+      {/* Contrôles pour faire tourner le corps */}
+      <View style={{ gap: 8 }}>
+        <Row style={{ justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
+          <Txt variant="caption" color={colors.textMuted}>
+            Faites glisser la silhouette ou tournez par angle :
+          </Txt>
+          <Row gap={6} style={{ flexWrap: 'wrap' }}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Tourner le corps à gauche"
+              onPress={() => rotateBy(-45)}
+              style={[styles.rotateBtn, { borderColor: colors.border, backgroundColor: colors.surfaceAlt }]}
+            >
+              <RotateCcw size={13} color={colors.accent} />
+              <Txt variant="caption" color={colors.text}>
+                -45°
+              </Txt>
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Faire un tour complet à 360°"
+              onPress={triggerFull360Spin}
+              style={[styles.rotateBtn, { borderColor: colors.accentBorder, backgroundColor: colors.accentSoft }]}
+            >
+              <RotateCw size={13} color={colors.accent} />
+              <Txt variant="caption" color={colors.accent}>
+                {spinning360 ? 'Rotation…' : 'Tourner 360°'}
+              </Txt>
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Tourner le corps à droite"
+              onPress={() => rotateBy(45)}
+              style={[styles.rotateBtn, { borderColor: colors.border, backgroundColor: colors.surfaceAlt }]}
+            >
+              <Txt variant="caption" color={colors.text}>
+                +45°
+              </Txt>
+              <RotateCw size={13} color={colors.accent} />
+            </Pressable>
+          </Row>
+        </Row>
 
-      <Txt variant="caption" color={colors.textMuted}>
-        Astuce : votre mannequin 3D s’habille en direct à 360° dès que vous choisissez ou générez une pièce ; le bouton « Habiller ma silhouette maintenant » applique ensuite les vêtements sur votre vraie photo par IA.
-      </Txt>
+        <Row gap={6} style={{ flexWrap: 'wrap' }}>
+          {BODY_ANGLES.map((item) => {
+            const selected = angleKey === item.key;
+            const hasPhoto = photos.some((p) => p.label.toLowerCase().includes(item.label.toLowerCase()));
+            return (
+              <Pressable
+                key={item.key}
+                accessibilityRole="button"
+                accessibilityState={{ selected }}
+                onPress={() => rotateToPreset(item.degrees)}
+                style={[
+                  styles.smallChip,
+                  {
+                    borderColor: selected ? colors.accent : colors.border,
+                    backgroundColor: selected ? colors.accentSoft : colors.surfaceAlt,
+                  },
+                ]}
+              >
+                <Txt variant="caption" color={selected ? colors.accent : colors.textMuted}>
+                  {`${item.label} (${item.degrees}°)${hasPhoto ? ' ✓' : ''}`}
+                </Txt>
+              </Pressable>
+            );
+          })}
+          {!usingAngleSpecificPhoto && angleKey !== 'front' ? (
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => onOpenGuidedCamera(angleKey)}
+              style={[styles.smallChip, { borderColor: colors.accentBorder, backgroundColor: colors.accentSoft }]}
+            >
+              <Txt variant="caption" color={colors.accent}>
+                {`+ Prendre ma photo (${angleMeta.label})`}
+              </Txt>
+            </Pressable>
+          ) : null}
+        </Row>
+      </View>
 
       {/* Panneau d'action ouvert au bout de la flèche sélectionnée */}
       <View style={[styles.zonePanel, { borderColor: colors.accentBorder, backgroundColor: colors.surfaceAlt }]}>
@@ -598,7 +713,7 @@ export function InteractiveBodyStudio({
           <View style={{ gap: 8 }}>
             <Row style={{ justifyContent: 'space-between', alignItems: 'center' }}>
               <Txt variant="caption" color={colors.textMuted}>
-                Touchez une pièce pour l’ajouter à votre silhouette 3D :
+                Touchez une pièce pour l’ajouter à votre silhouette :
               </Txt>
               <Pressable onPress={() => setShowAllGarments((v) => !v)}>
                 <Txt variant="caption" color={colors.accent}>
@@ -773,19 +888,6 @@ const styles = StyleSheet.create({
     borderRadius: RADIUS.sm,
     borderWidth: 1,
   },
-  toneDotWrap: {
-    width: 26,
-    height: 26,
-    borderRadius: 13,
-    borderWidth: 2,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  toneDot: {
-    width: 18,
-    height: 18,
-    borderRadius: 9,
-  },
   stageBox: {
     width: '100%',
     maxWidth: 420,
@@ -796,16 +898,31 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
     position: 'relative',
   },
+  bodyTransformWrap: {
+    width: '100%',
+    height: '100%',
+    position: 'relative',
+  },
   bodyPhoto: {
     width: '100%',
     height: '100%',
   },
-  emptyPhotoCenter: {
-    flex: 1,
+  backBadge: {
+    position: 'absolute',
+    top: 10,
+    alignSelf: 'center',
+    backgroundColor: 'rgba(8, 8, 11, 0.78)',
+    paddingHorizontal: 10,
+    paddingVertical: 3,
+    borderRadius: RADIUS.pill,
+  },
+  turntableWrap: {
+    position: 'absolute',
+    bottom: -14,
+    left: 0,
+    right: 0,
     alignItems: 'center',
     justifyContent: 'center',
-    padding: 20,
-    gap: 10,
   },
   arrowTipButton: {
     position: 'absolute',
@@ -820,6 +937,15 @@ const styles = StyleSheet.create({
   },
   arrowTipText: {
     fontSize: 11,
+  },
+  rotateBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: RADIUS.pill,
+    borderWidth: 1,
   },
   smallChip: {
     paddingHorizontal: 10,
