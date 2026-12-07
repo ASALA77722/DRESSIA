@@ -1,12 +1,12 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { Plus, Search, Shirt, Tag, Trash2 } from 'lucide-react-native';
+import { CheckCircle2, Plus, Search, Shirt, Sparkles, Tag, Trash2, WandSparkles } from 'lucide-react-native';
 import { useMemo, useState } from 'react';
 import { RefreshControl, ScrollView, useWindowDimensions, View } from 'react-native';
 import { apiRequest, errorMessage } from '@/api/client';
 import { useApiQuery } from '@/api/hooks';
-import type { CustomCategory, CategoryDef, Garment, Outfit } from '@/api/types';
-import { GarmentCard, RemoteImage } from '@/components/garment';
+import type { CustomCategory, CategoryDef, Garment, Outfit, Proposal } from '@/api/types';
+import { GarmentCard, ProposalCard, RemoteImage } from '@/components/garment';
 import { useToast } from '@/components/toast';
 import { Badge, Button, Card, Chip, EmptyState, Input, LinkButton, Loading, PageHeader, Row, Screen, SegmentedControl, Txt } from '@/components/ui';
 import { useTheme } from '@/theme/ThemeProvider';
@@ -33,6 +33,9 @@ export default function DressingScreen() {
   const [favoritesOnly, setFavoritesOnly] = useState(false);
   const [search, setSearch] = useState('');
   const [sort, setSort] = useState<'recent' | 'name' | 'wear' | 'price'>('recent');
+  const [shuffleOccasion, setShuffleOccasion] = useState<string>('');
+  const [shuffledProposals, setShuffledProposals] = useState<Proposal[]>([]);
+  const [shuffling, setShuffling] = useState(false);
 
   const categories = useApiQuery<CategoriesResponse>(['wardrobe', 'categories'], '/wardrobe/categories');
   const query = useMemo(() => {
@@ -67,6 +70,61 @@ export default function DressingScreen() {
       await apiRequest(`/wardrobe/outfits/${outfit.id}`, { method: 'DELETE' });
       toast.show('Tenue supprimée.', 'info');
       void queryClient.invalidateQueries({ queryKey: ['outfits'] });
+      void queryClient.invalidateQueries({ queryKey: ['home'] });
+    } catch (err) {
+      toast.show(errorMessage(err), 'error');
+    }
+  }
+
+  async function shuffleOutfits() {
+    setShuffling(true);
+    try {
+      const res = await apiRequest<{ proposals: Proposal[]; reason: string | null }>('/wardrobe/outfits/suggest', {
+        method: 'POST',
+        body: { occasion: shuffleOccasion || null, count: 3 },
+      });
+      const garmentMap = new Map((garments.data?.garments ?? []).map((g) => [g.id, g]));
+      const enriched = res.proposals.map((p) => ({
+        ...p,
+        garments: p.garmentIds.map((id) => garmentMap.get(id)).filter((g): g is Garment => Boolean(g)),
+      }));
+      setShuffledProposals(enriched);
+      if (!enriched.length) toast.show(res.reason ?? 'Ajoutez au moins un haut et un bas pour mélanger.', 'info');
+    } catch (err) {
+      toast.show(errorMessage(err), 'error');
+    } finally {
+      setShuffling(false);
+    }
+  }
+
+  async function saveShuffledProposal(proposal: Proposal) {
+    try {
+      await apiRequest<{ outfit: Outfit }>('/wardrobe/outfits', {
+        method: 'POST',
+        body: {
+          name: proposal.title,
+          garmentIds: proposal.garmentIds,
+          source: 'suggestion',
+          explanation: proposal.explanation,
+          occasion: proposal.occasion ?? null,
+          season: proposal.season ?? null,
+        },
+      });
+      toast.show('Tenue enregistrée dans votre dressing.', 'success');
+      void queryClient.invalidateQueries({ queryKey: ['outfits'] });
+      void queryClient.invalidateQueries({ queryKey: ['home'] });
+    } catch (err) {
+      toast.show(errorMessage(err), 'error');
+    }
+  }
+
+  async function markOutfitWorn(outfit: Outfit) {
+    try {
+      await Promise.all(
+        outfit.items.map((item) => apiRequest(`/wardrobe/garments/${item.garment.id}/worn`, { method: 'POST' }))
+      );
+      toast.show(`« ${outfit.name} » marquée portée aujourd’hui (+1 port).`, 'success');
+      void queryClient.invalidateQueries({ queryKey: ['garments'] });
       void queryClient.invalidateQueries({ queryKey: ['home'] });
     } catch (err) {
       toast.show(errorMessage(err), 'error');
@@ -186,6 +244,49 @@ export default function DressingScreen() {
         </>
       ) : (
         <>
+          <Card variant="accent" style={{ gap: SPACING.sm }}>
+            <Row style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+              <View style={{ flex: 1, gap: 2 }}>
+                <Txt variant="title">Surprenez-moi · Mélanger</Txt>
+                <Txt variant="caption" color={colors.textMuted}>
+                  Combinez vos pièces en nouvelles tenues selon l’occasion.
+                </Txt>
+              </View>
+              <Button
+                label="Mélanger"
+                compact
+                loading={shuffling}
+                onPress={() => void shuffleOutfits()}
+                icon={<Sparkles size={14} color={colors.onAccent} />}
+              />
+            </Row>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
+              {[
+                { slug: '', label: 'Toutes' },
+                { slug: 'quotidien', label: 'Quotidien' },
+                { slug: 'travail', label: 'Travail' },
+                { slug: 'soiree', label: 'Soirée' },
+                { slug: 'rendez-vous', label: 'Rendez-vous' },
+              ].map((occ) => (
+                <Chip
+                  key={occ.slug || 'all'}
+                  label={occ.label}
+                  selected={shuffleOccasion === occ.slug}
+                  onPress={() => setShuffleOccasion(occ.slug)}
+                />
+              ))}
+            </ScrollView>
+          </Card>
+
+          {shuffledProposals.map((proposal, index) => (
+            <ProposalCard
+              key={`shuffle-${proposal.title}-${index}`}
+              proposal={proposal}
+              onTryOn={() => router.push({ pathname: '/tryon', params: { garmentIds: proposal.garmentIds.slice(0, 4).join(',') } })}
+              onSave={() => void saveShuffledProposal(proposal)}
+            />
+          ))}
+
           <Button label="Composer une tenue" onPress={() => router.push('/wardrobe/outfit-new')} icon={<Plus size={17} color={colors.onAccent} />} />
           {outfits.isLoading ? (
             <Loading />
@@ -213,6 +314,21 @@ export default function DressingScreen() {
                   ))}
                 </ScrollView>
                 {outfit.explanation ? <Txt variant="body" color={colors.textMuted}>{outfit.explanation}</Txt> : null}
+                <Row gap={SPACING.xs} style={{ flexWrap: 'wrap' }}>
+                  <Button
+                    label="Essayer sur moi"
+                    compact
+                    onPress={() => router.push({ pathname: '/tryon', params: { garmentIds: outfit.items.slice(0, 4).map((i) => i.garment.id).join(',') } })}
+                    icon={<WandSparkles size={14} color={colors.onAccent} />}
+                  />
+                  <Button
+                    label="Portée aujourd’hui"
+                    variant="secondary"
+                    compact
+                    onPress={() => void markOutfitWorn(outfit)}
+                    icon={<CheckCircle2 size={14} color={colors.text} />}
+                  />
+                </Row>
               </Card>
             ))
           ) : (

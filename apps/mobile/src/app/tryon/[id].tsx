@@ -1,15 +1,15 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { Columns2, Download, RefreshCw, Trash2 } from 'lucide-react-native';
+import { Columns2, Download, RefreshCw, Share2, Sparkles, Star, Trash2 } from 'lucide-react-native';
 import { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, View } from 'react-native';
+import { ActivityIndicator, Platform, Share, View } from 'react-native';
 import { absoluteUrl } from '@/api/config';
 import { apiRequest, errorMessage } from '@/api/client';
 import { formatDate, useApiQuery } from '@/api/hooks';
-import type { TryOnJob, TryOnStatus } from '@/api/types';
+import type { Outfit, TryOnJob, TryOnStatus } from '@/api/types';
 import { RemoteImage } from '@/components/garment';
 import { useToast } from '@/components/toast';
-import { Badge, Banner, Button, Card, EmptyState, Loading, Row, Screen, Txt } from '@/components/ui';
+import { Badge, Banner, Button, Card, Chip, EmptyState, Loading, Row, Screen, Txt } from '@/components/ui';
 import { useTheme } from '@/theme/ThemeProvider';
 import { RADIUS, SPACING } from '@/theme/tokens';
 import { confirmDialog } from '@/utils/dialog';
@@ -24,8 +24,10 @@ export default function TryOnResultScreen() {
   const queryClient = useQueryClient();
   const [retrying, setRetrying] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [savingOutfit, setSavingOutfit] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [deleted, setDeleted] = useState(false);
+  const [viewMode, setViewMode] = useState<'after' | 'before' | 'split'>('after');
   const notified = useRef<string | null>(null);
 
   const query = useApiQuery<{ job: TryOnJob }>(['tryon', 'job', id], `/tryon/${id}`, {
@@ -106,6 +108,51 @@ export default function TryOnResultScreen() {
     }
   }
 
+  async function shareLook() {
+    const url = absoluteUrl(job?.resultUrl);
+    if (!url || !job) return;
+    const title = `Mon look DRESSIA : ${job.garments.map((g) => g.name).join(' + ')}`;
+    try {
+      if (Platform.OS === 'web' && typeof navigator !== 'undefined') {
+        if (typeof navigator.share === 'function') {
+          await navigator.share({ title, text: title, url });
+          return;
+        }
+        if (navigator.clipboard?.writeText) {
+          await navigator.clipboard.writeText(url);
+          toast.show('Lien du look copié dans le presse-papiers.', 'success');
+          return;
+        }
+      }
+      await Share.share({ message: `${title}\n${url}`, url, title });
+    } catch (err) {
+      if (err instanceof Error && err.name === 'AbortError') return;
+      toast.show('Partage annulé ou indisponible sur cet appareil.', 'info');
+    }
+  }
+
+  async function saveAsOutfit() {
+    if (!job || !job.garments.length) return;
+    setSavingOutfit(true);
+    try {
+      await apiRequest<{ outfit: Outfit }>('/wardrobe/outfits', {
+        method: 'POST',
+        body: {
+          name: job.garments.map((g) => g.name).join(' + ').slice(0, 120),
+          garmentIds: job.garments.map((g) => g.garmentId),
+          source: 'manual',
+        },
+      });
+      void queryClient.invalidateQueries({ queryKey: ['outfits'] });
+      void queryClient.invalidateQueries({ queryKey: ['home'] });
+      toast.show('Tenue enregistrée dans votre dressing.', 'success');
+    } catch (err) {
+      toast.show(errorMessage(err), 'error');
+    } finally {
+      setSavingOutfit(false);
+    }
+  }
+
   if (query.isLoading) return <Screen scroll={false}><Loading /></Screen>;
   if (query.error || !job) {
     return (
@@ -122,8 +169,32 @@ export default function TryOnResultScreen() {
   return (
     <Screen>
       <Card style={{ gap: SPACING.sm, alignItems: 'center', padding: 14 }}>
+        {job.resultUrl && job.personUrl ? (
+          <Row gap={SPACING.xs} style={{ flexWrap: 'wrap', justifyContent: 'center' }}>
+            <Chip label="Résultat" selected={viewMode === 'after'} onPress={() => setViewMode('after')} />
+            <Chip label="Photo d’origine" selected={viewMode === 'before'} onPress={() => setViewMode('before')} />
+            <Chip label="Avant · Après" selected={viewMode === 'split'} onPress={() => setViewMode('split')} />
+          </Row>
+        ) : null}
+
         {job.resultUrl ? (
-          <RemoteImage uri={job.resultUrl} style={{ width: '100%', aspectRatio: 3 / 4, borderRadius: RADIUS.md }} />
+          viewMode === 'split' && job.personUrl ? (
+            <Row gap={SPACING.sm} style={{ width: '100%' }}>
+              <View style={{ flex: 1, gap: 4, alignItems: 'center' }}>
+                <RemoteImage uri={job.personUrl} style={{ width: '100%', aspectRatio: 3 / 4, borderRadius: RADIUS.sm }} />
+                <Txt variant="caption" color={colors.textMuted}>Avant</Txt>
+              </View>
+              <View style={{ flex: 1, gap: 4, alignItems: 'center' }}>
+                <RemoteImage uri={job.resultUrl} style={{ width: '100%', aspectRatio: 3 / 4, borderRadius: RADIUS.sm }} />
+                <Txt variant="caption" color={colors.accent}>Après</Txt>
+              </View>
+            </Row>
+          ) : (
+            <RemoteImage
+              uri={viewMode === 'before' && job.personUrl ? job.personUrl : job.resultUrl}
+              style={{ width: '100%', aspectRatio: 3 / 4, borderRadius: RADIUS.md }}
+            />
+          )
         ) : (
           <Row gap={SPACING.md}>
             <RemoteImage uri={job.personUrl} style={{ width: 140, height: 186, borderRadius: RADIUS.sm }} />
@@ -161,16 +232,46 @@ export default function TryOnResultScreen() {
       ) : null}
 
       {job.status === 'succeeded' ? (
-        <Row gap={SPACING.sm} style={{ flexWrap: 'wrap' }}>
-          <Button label="Enregistrer" onPress={() => void save()} loading={saving} icon={<Download size={17} color={colors.onAccent} />} style={{ flex: 1 }} />
-          <Button
-            label="Comparer"
-            variant="secondary"
-            onPress={() => router.push({ pathname: '/tryon/compare', params: { a: job.id } })}
-            icon={<Columns2 size={17} color={colors.text} />}
-            style={{ flex: 1 }}
-          />
-        </Row>
+        <>
+          <Row gap={SPACING.sm} style={{ flexWrap: 'wrap' }}>
+            <Button label="Enregistrer" onPress={() => void save()} loading={saving} icon={<Download size={17} color={colors.onAccent} />} style={{ flex: 1 }} />
+            <Button
+              label="Partager"
+              variant="secondary"
+              onPress={() => void shareLook()}
+              icon={<Share2 size={17} color={colors.text} />}
+              style={{ flex: 1 }}
+            />
+          </Row>
+          <Row gap={SPACING.sm} style={{ flexWrap: 'wrap' }}>
+            <Button
+              label="Comparer"
+              variant="secondary"
+              onPress={() => router.push({ pathname: '/tryon/compare', params: { a: job.id } })}
+              icon={<Columns2 size={17} color={colors.text} />}
+              style={{ flex: 1 }}
+            />
+            {job.garments.length ? (
+              <Button
+                label="Enregistrer en tenue"
+                variant="secondary"
+                loading={savingOutfit}
+                onPress={() => void saveAsOutfit()}
+                icon={<Sparkles size={17} color={colors.accent} />}
+                style={{ flex: 1 }}
+              />
+            ) : null}
+          </Row>
+          <Card variant="accent" style={{ gap: 6 }}>
+            <Row style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+              <Row gap={6} style={{ alignItems: 'center', flex: 1 }}>
+                <Star size={15} color={colors.accent} />
+                <Txt variant="label">Ce rendu vous plaît ?</Txt>
+              </Row>
+              <Button label="Donner mon avis" variant="ghost" compact onPress={() => router.push('/profile/credits')} />
+            </Row>
+          </Card>
+        </>
       ) : null}
 
       <Button label="Relancer" variant="secondary" onPress={() => void retry()} loading={retrying} disabled={pending || !canRetry} icon={<RefreshCw size={17} color={colors.text} />} />

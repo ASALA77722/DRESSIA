@@ -1,7 +1,7 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Camera, ExternalLink, Heart, Search, ShoppingBag, SlidersHorizontal, X } from 'lucide-react-native';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Linking, Pressable, ScrollView, View } from 'react-native';
 import { apiRequest, errorMessage } from '@/api/client';
 import { formatPrice, useApiQuery } from '@/api/hooks';
@@ -16,10 +16,11 @@ import { RADIUS, SPACING } from '@/theme/tokens';
 export default function ShoppingScreen() {
   const { colors } = useTheme();
   const router = useRouter();
+  const routeParams = useLocalSearchParams<{ q?: string }>();
   const toast = useToast();
   const queryClient = useQueryClient();
   const [segment, setSegment] = useState<'search' | 'favorites'>('search');
-  const [query, setQuery] = useState('');
+  const [query, setQuery] = useState(routeParams.q ?? '');
   const [showFilters, setShowFilters] = useState(false);
   const [category, setCategory] = useState('');
   const [color, setColor] = useState('');
@@ -30,13 +31,15 @@ export default function ShoppingScreen() {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [compare, setCompare] = useState<string[]>([]);
+  const autoQueryRef = useRef<string | null>(null);
 
   const catalog = useApiQuery<Catalog>(['catalog'], '/catalog');
   const favorites = useApiQuery<{ products: Product[] }>(['shopping', 'favorites'], '/shopping/favorites', { enabled: segment === 'favorites' });
 
-  function params(extra: Record<string, string> = {}) {
+  function params(extra: Record<string, string> = {}, queryOverride?: string) {
     const p = new URLSearchParams(extra);
-    if (query.trim()) p.set('q', query.trim());
+    const activeQ = (queryOverride ?? query).trim();
+    if (activeQ) p.set('q', activeQ);
     if (category) p.set('category', category);
     if (color) p.set('color', color);
     if (minPrice) p.set('minPrice', minPrice);
@@ -45,11 +48,12 @@ export default function ShoppingScreen() {
     return p;
   }
 
-  async function search() {
+  async function search(queryOverride?: string) {
+    if (queryOverride !== undefined) setQuery(queryOverride);
     setLoading(true);
     setError(null);
     try {
-      const data = await apiRequest<SearchResult>(`/shopping/search?${params().toString()}`);
+      const data = await apiRequest<SearchResult>(`/shopping/search?${params({}, queryOverride).toString()}`);
       setResult(data);
       setCompare([]);
     } catch (err) {
@@ -59,6 +63,14 @@ export default function ShoppingScreen() {
       setLoading(false);
     }
   }
+
+  useEffect(() => {
+    const incoming = routeParams.q?.trim();
+    if (!incoming || autoQueryRef.current === incoming) return;
+    autoQueryRef.current = incoming;
+    setSegment('search');
+    void search(incoming);
+  }, [routeParams.q]);
 
   async function searchByPhoto() {
     setError(null);
@@ -133,6 +145,12 @@ export default function ShoppingScreen() {
               icon={<SlidersHorizontal size={15} color={colors.text} />}
             />
           </Row>
+
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
+            {['Blazer noir', 'Robe satin', 'Bottes cuir', 'Chemise lin', 'Manteau camel'].map((idea) => (
+              <Chip key={idea} label={idea} selected={query === idea} onPress={() => void search(idea)} />
+            ))}
+          </ScrollView>
 
           {showFilters ? (
             <Card style={{ gap: SPACING.sm }}>

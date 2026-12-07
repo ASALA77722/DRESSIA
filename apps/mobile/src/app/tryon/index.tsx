@@ -33,10 +33,19 @@ export default function TryOnScreen() {
   const router = useRouter();
   const toast = useToast();
   const queryClient = useQueryClient();
-  const params = useLocalSearchParams<{ garmentId?: string; action?: string }>();
+  const params = useLocalSearchParams<{ garmentId?: string; garmentIds?: string; action?: string }>();
   const { width } = useWindowDimensions();
   const [personFileId, setPersonFileId] = useState<string | null>(null);
-  const [selected, setSelected] = useState<string[]>(params.garmentId ? [params.garmentId] : []);
+  const [selected, setSelected] = useState<string[]>(() => {
+    if (params.garmentIds) {
+      return params.garmentIds
+        .split(',')
+        .map((id) => id.trim())
+        .filter(Boolean)
+        .slice(0, 4);
+    }
+    return params.garmentId ? [params.garmentId] : [];
+  });
   const [quality, setQuality] = useState<'standard' | 'hd'>('standard');
   const [launching, setLaunching] = useState(false);
   const [uploading, setUploading] = useState(false);
@@ -46,6 +55,19 @@ export default function TryOnScreen() {
   useEffect(() => {
     if (params.action === 'camera') setCameraModalOpen(true);
   }, [params.action]);
+
+  useEffect(() => {
+    if (params.garmentIds) {
+      const ids = params.garmentIds
+        .split(',')
+        .map((id) => id.trim())
+        .filter(Boolean)
+        .slice(0, 4);
+      if (ids.length) setSelected(ids);
+    } else if (params.garmentId) {
+      setSelected([params.garmentId]);
+    }
+  }, [params.garmentId, params.garmentIds]);
 
   const status = useApiQuery<TryOnStatus>(['tryon', 'status'], '/tryon/status');
   const photos = useApiQuery<{ photos: PersonPhoto[] }>(['tryon', 'photos'], '/tryon/photos');

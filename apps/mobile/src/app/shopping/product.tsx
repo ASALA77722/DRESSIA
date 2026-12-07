@@ -1,6 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { useLocalSearchParams } from 'expo-router';
-import { ExternalLink, Heart, ShoppingBag } from 'lucide-react-native';
+import { useLocalSearchParams, useRouter } from 'expo-router';
+import { ExternalLink, Heart, ShoppingBag, Sparkles } from 'lucide-react-native';
 import { useState } from 'react';
 import { Linking, Pressable, View } from 'react-native';
 import { apiRequest, errorMessage } from '@/api/client';
@@ -17,6 +17,7 @@ const AVAILABILITY_LABELS = { in_stock: 'En stock', out_of_stock: 'Rupture', unk
 export default function ProductScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const { colors } = useTheme();
+  const router = useRouter();
   const toast = useToast();
   const queryClient = useQueryClient();
   const query = useApiQuery<{ products: Product[] }>(['shopping', 'product', id], `/shopping/compare?ids=${id}`);
@@ -65,6 +66,20 @@ export default function ProductScreen() {
         tone="info"
         title="Informations vérifiées à la source"
         message="Les prix et la disponibilité proviennent de la boutique au moment de la dernière synchronisation et peuvent changer. Vérifiez sur le site officiel avant tout achat."
+      />
+
+      <Button
+        label="Demander au styliste avec mon dressing"
+        variant="secondary"
+        onPress={() =>
+          router.push({
+            pathname: '/stylist',
+            params: {
+              prompt: `J’hésite sur « ${product.title} »${product.color ? ` (${product.color})` : ''}. Avec quelles pièces de mon dressing puis-je le porter ?`,
+            },
+          })
+        }
+        icon={<Sparkles size={16} color={colors.accent} />}
       />
 
       <SectionTitle>Offres</SectionTitle>

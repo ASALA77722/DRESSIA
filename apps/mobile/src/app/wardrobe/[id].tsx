@@ -1,6 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { Heart, Pencil, Shirt, Trash2, WandSparkles } from 'lucide-react-native';
+import { Heart, Pencil, Search, Shirt, Sparkles, Trash2, WandSparkles } from 'lucide-react-native';
 import { useEffect, useState } from 'react';
 import { ScrollView, View } from 'react-native';
 import { apiRequest, errorMessage } from '@/api/client';
@@ -221,6 +221,19 @@ export default function GarmentDetailScreen() {
             <Txt variant="label" color={colors.textMuted}>Ports</Txt>
             <Txt variant="body">{garment.wearCount}</Txt>
           </Row>
+          {garment.priceCents != null && garment.priceCents > 0 ? (
+            <>
+              <Divider />
+              <Row style={{ justifyContent: 'space-between' }}>
+                <Txt variant="label" color={colors.textMuted}>Coût par port</Txt>
+                <Txt variant="label" color={garment.wearCount > 0 ? colors.accent : colors.textMuted}>
+                  {garment.wearCount > 0
+                    ? `${formatPrice(Math.round(garment.priceCents / garment.wearCount), garment.currency)} / port`
+                    : 'À porter pour rentabiliser'}
+                </Txt>
+              </Row>
+            </>
+          ) : null}
           {garment.notes ? (
             <>
               <Divider />
@@ -230,7 +243,23 @@ export default function GarmentDetailScreen() {
         </Card>
       )}
 
-      <SectionTitle>Actions</SectionTitle>
+      <SectionTitle>Actions & style</SectionTitle>
+      <Row gap={SPACING.sm} style={{ flexWrap: 'wrap' }}>
+        <Button
+          label="Associer avec mon dressing"
+          variant="secondary"
+          onPress={() => router.push({ pathname: '/stylist', params: { prompt: `Que porter avec « ${garment.name} » ?` } })}
+          icon={<Sparkles size={16} color={colors.accent} />}
+          style={{ flex: 1, minWidth: 160 }}
+        />
+        <Button
+          label="Pièces similaires"
+          variant="secondary"
+          onPress={() => router.push({ pathname: '/(tabs)/shopping', params: { q: garment.name } })}
+          icon={<Search size={16} color={colors.text} />}
+          style={{ flex: 1, minWidth: 150 }}
+        />
+      </Row>
       <Row gap={SPACING.sm}>
         <Button label="Je l’ai porté" variant="secondary" onPress={() => void markWorn()} style={{ flex: 1 }} />
         <Button label="Supprimer" variant="danger" onPress={() => void remove()} icon={<Trash2 size={17} color="#FFFFFF" />} style={{ flex: 1 }} />

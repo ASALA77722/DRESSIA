@@ -1,5 +1,5 @@
 import { Image } from 'expo-image';
-import { Heart, Sparkles } from 'lucide-react-native';
+import { Heart, Sparkles, WandSparkles } from 'lucide-react-native';
 import { Platform, Pressable, StyleSheet, View, type ViewStyle } from 'react-native';
 import { absoluteUrl } from '../api/config';
 import type { Garment, Proposal } from '../api/types';
@@ -122,10 +122,12 @@ export function ProposalCard({
   proposal,
   onSave,
   saving,
+  onTryOn,
 }: {
   proposal: Proposal;
   onSave?: () => void;
   saving?: boolean;
+  onTryOn?: () => void;
 }) {
   const { colors } = useTheme();
   return (
@@ -145,22 +147,44 @@ export function ProposalCard({
         ))}
       </Row>
       <Txt variant="body" color={colors.textMuted}>{proposal.explanation}</Txt>
-      {onSave ? (
-        <Pressable
-          onPress={onSave}
-          disabled={saving}
-          style={({ pressed }) => [
-            styles.savePill,
-            {
-              backgroundColor: colors.accentSoft,
-              borderColor: colors.accentBorder,
-              opacity: saving || pressed ? 0.7 : 1,
-            },
-          ]}
-        >
-          <Sparkles size={14} color={colors.accent} />
-          <Txt variant="label" color={colors.accent}>{saving ? 'Enregistrement…' : 'Enregistrer cette tenue'}</Txt>
-        </Pressable>
+      {onSave || onTryOn ? (
+        <Row gap={8} style={{ flexWrap: 'wrap' }}>
+          {onTryOn && proposal.garmentIds.length > 0 ? (
+            <Pressable
+              accessibilityRole="button"
+              onPress={onTryOn}
+              style={({ pressed }) => [
+                styles.savePill,
+                {
+                  backgroundColor: colors.accent,
+                  borderColor: colors.accent,
+                  opacity: pressed ? 0.8 : 1,
+                },
+              ]}
+            >
+              <WandSparkles size={14} color={colors.onAccent} />
+              <Txt variant="label" color={colors.onAccent}>Essayer sur moi</Txt>
+            </Pressable>
+          ) : null}
+          {onSave ? (
+            <Pressable
+              accessibilityRole="button"
+              onPress={onSave}
+              disabled={saving}
+              style={({ pressed }) => [
+                styles.savePill,
+                {
+                  backgroundColor: colors.accentSoft,
+                  borderColor: colors.accentBorder,
+                  opacity: saving || pressed ? 0.7 : 1,
+                },
+              ]}
+            >
+              <Sparkles size={14} color={colors.accent} />
+              <Txt variant="label" color={colors.accent}>{saving ? 'Enregistrement…' : 'Enregistrer cette tenue'}</Txt>
+            </Pressable>
+          ) : null}
+        </Row>
       ) : null}
     </Card>
   );
