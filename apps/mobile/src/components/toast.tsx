@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Animated, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useReducedMotion } from '../theme/motion';
 import { useTheme } from '../theme/ThemeProvider';
 import { FONTS, RADIUS } from '../theme/tokens';
 
@@ -14,6 +15,7 @@ const ToastContext = createContext<ToastValue | null>(null);
 
 export function ToastProvider({ children }: { children: ReactNode }) {
   const { colors } = useTheme();
+  const reducedMotion = useReducedMotion();
   const insets = useSafeAreaInsets();
   const [toast, setToast] = useState<{ message: string; tone: Tone; id: number } | null>(null);
   const opacity = useRef(new Animated.Value(0)).current;
@@ -25,16 +27,25 @@ export function ToastProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (!toast) return;
-    opacity.setValue(0);
-    Animated.timing(opacity, { toValue: 1, duration: 160, useNativeDriver: true }).start();
+    if (reducedMotion) {
+      opacity.setValue(1);
+    } else {
+      opacity.setValue(0);
+      Animated.timing(opacity, { toValue: 1, duration: 160, useNativeDriver: true }).start();
+    }
     if (timer.current) clearTimeout(timer.current);
     timer.current = setTimeout(() => {
-      Animated.timing(opacity, { toValue: 0, duration: 220, useNativeDriver: true }).start(() => setToast(null));
+      if (reducedMotion) {
+        opacity.setValue(0);
+        setToast(null);
+      } else {
+        Animated.timing(opacity, { toValue: 0, duration: 220, useNativeDriver: true }).start(() => setToast(null));
+      }
     }, 3200);
     return () => {
       if (timer.current) clearTimeout(timer.current);
     };
-  }, [toast, opacity]);
+  }, [toast, opacity, reducedMotion]);
 
   const value = useMemo(() => ({ show }), [show]);
   const toneColor = toast ? { info: colors.accent, success: colors.success, error: colors.danger }[toast.tone] : colors.accent;

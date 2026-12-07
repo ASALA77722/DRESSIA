@@ -9,9 +9,10 @@ import { processUpload } from '../files/image';
 import type { ResolvedProvider } from '../providers/registry';
 import { slotForCategory, type Slot } from '../wardrobe/catalog';
 import { tryOnEntry } from './providers/catalog';
-import { roundCostCents } from './providers/pricing';
+import { fashnCredits, roundCostCents } from './providers/pricing';
 import type { TryOnCapabilities, TryOnResult } from './providers/types';
 import { DEFAULT_ROUTING, DEFAULT_SPEND_CAP_CENTS, parseRouting, parseSpendCap, ROUTING_SETTING_KEY, SPEND_CAP_KEY, SPEND_LOCK_KEY } from './routing';
+import { isUserFreeTrialEligible } from '../billing/trial-guard';
 
 const SLOT_ORDER: Slot[] = ['dress', 'bottom', 'top', 'outerwear', 'shoes', 'accessory'];
 const MAX_GARMENTS = 4;
@@ -27,9 +28,13 @@ const SPEND_CAP_LOCK = sql`SELECT pg_advisory_xact_lock(7391827364::bigint)`;
 const MIN_IMAGE_SIDE = 15;
 const MAX_IMAGE_RATIO = 16;
 
+export type TryOnQuality = 'standard' | 'hd';
+
 export interface CreateTryOnInput {
   personFileId: string;
   garmentIds: string[];
+  /** Qualité demandée : 'standard' (1 crédit) ou 'hd' (tarif proportionnel au coût fournisseur). */
+  quality?: TryOnQuality;
   /** Réservé aux administrateurs (essais) : force un fournisseur. Ignoré pour les autres comptes. */
   provider?: string;
 }
@@ -91,19 +96,77 @@ function userMessage(err: unknown, secret?: string): { code: string; message: st
 export class TryOnService {
   constructor(private readonly ctx: AppContext) {}
 
-  /** Quota mensuel de générations incluses dans l'offre (gratuit ou Premium). */
-  async quota(userId: string): Promise<{ plan: 'free' | 'premium'; limit: number; used: number; remaining: number }> {
-    const [user] = await this.ctx.db.select().from(users).where(eq(users.id, userId));
+  /** Quota d'essayages inclus (3 essayages standard offerts une seule fois par compte éligible). */
+  async quota(
+    userId: string,
+    opts: {
+      includeInFlight?: boolean;
+      db?: Executor;
+      preloaded?: { rawLimit: number; premiumLimit: number; quotaMode: string; eligible: boolean };
+    } = {}
+  ): Promise<{ plan: 'free' | 'premium'; limit: number; used: number; remaining: number; oneTime: boolean; eligible: boolean }> {
+    const db = opts.db ?? this.ctx.db;
+    const [user] = await db.select().from(users).where(eq(users.id, userId));
     if (!user) throw notFound('USER_NOT_FOUND', 'Compte introuvable.');
     const premium = user.plan === 'premium' && (!user.planExpiresAt || user.planExpiresAt.getTime() > Date.now());
-    const limit = await this.ctx.settings.getNumber(premium ? 'premium_monthly_generations' : 'free_monthly_generations', premium ? 40 : 3);
+    const eligible = premium
+      ? true
+      : opts.preloaded
+        ? opts.preloaded.eligible
+        : await isUserFreeTrialEligible(db, userId);
+    const rawLimit = opts.preloaded
+      ? premium
+        ? opts.preloaded.premiumLimit
+        : opts.preloaded.rawLimit
+      : await this.ctx.settings.getNumber(premium ? 'premium_monthly_generations' : 'free_monthly_generations', premium ? 40 : 3);
+    const limit = eligible ? rawLimit : 0;
+    const quotaMode = opts.preloaded ? opts.preloaded.quotaMode : await this.ctx.settings.getValue<string>('free_quota_mode', 'lifetime');
+    const useMonthly = premium || quotaMode === 'monthly';
     const start = this.monthStart();
-    const [row] = await this.ctx.db
-      .select({ v: sql<number>`coalesce(sum(${tryonJobs.generations}), 0)::int` })
+
+    const statusCond = opts.includeInFlight
+      ? inArray(tryonJobs.status, ['queued', 'processing', 'succeeded'])
+      : eq(tryonJobs.status, 'succeeded');
+
+    const whereCond = useMonthly
+      ? and(eq(tryonJobs.userId, userId), statusCond, eq(tryonJobs.usedFreeQuota, true), gte(tryonJobs.createdAt, start))
+      : and(eq(tryonJobs.userId, userId), statusCond, eq(tryonJobs.usedFreeQuota, true));
+
+    const [row] = await db
+      .select({
+        v: sql<number>`coalesce(sum(case when ${tryonJobs.status} = 'succeeded' then ${tryonJobs.generations} else greatest(1, jsonb_array_length(${tryonJobs.garments})) end), 0)::int`,
+      })
       .from(tryonJobs)
-      .where(and(eq(tryonJobs.userId, userId), eq(tryonJobs.status, 'succeeded'), eq(tryonJobs.usedFreeQuota, true), gte(tryonJobs.createdAt, start)));
+      .where(whereCond);
     const used = row?.v ?? 0;
-    return { plan: premium ? 'premium' : 'free', limit, used, remaining: Math.max(0, limit - used) };
+    return {
+      plan: premium ? 'premium' : 'free',
+      limit,
+      used,
+      remaining: Math.max(0, limit - used),
+      oneTime: !useMonthly,
+      eligible,
+    };
+  }
+
+  /**
+   * Calcule le nombre de crédits DRESSIA requis par génération selon le fournisseur et le modèle.
+   * Règle absolue : un essayage HD dont le coût fournisseur dépasse 0,075 USD (1 crédit standard FASHN)
+   * n'est jamais facturé au tarif standard de 1 crédit.
+   */
+  creditsPerGeneration(
+    provider: Pick<ResolvedProvider, 'provider' | 'localOnly' | 'config' | 'costPerGenerationCents'>,
+    baseCredits = 1
+  ): number {
+    if (provider.localOnly) return baseCredits;
+    if (provider.provider === 'fashn-max') {
+      const model = String(provider.config.model ?? 'tryon-max');
+      return Math.max(baseCredits, fashnCredits(model, provider.config));
+    }
+    if (provider.costPerGenerationCents > 7.5) {
+      return Math.max(baseCredits, Math.ceil(provider.costPerGenerationCents / 7.5));
+    }
+    return baseCredits;
   }
 
   /**
@@ -245,7 +308,7 @@ export class TryOnService {
    * Les fournisseurs de repli doivent accepter les mêmes pièces et fonctionner de la même façon
    * (un appel par tenue ou un appel par vêtement).
    */
-  private async selectProvider(slots: Slot[], forced?: string): Promise<Selection | null> {
+  private async selectProvider(slots: Slot[], forced?: string, quality: TryOnQuality = 'standard'): Promise<Selection | null> {
     const all = await this.ctx.providers.ready('tryon');
     const caps = (p: ResolvedProvider) => this.capabilitiesOf(p);
     const supports = (p: ResolvedProvider) => {
@@ -267,6 +330,20 @@ export class TryOnService {
     // par erreur de configuration. Sans fournisseur externe, il reste le seul moyen de parcourir l'essayage.
     const candidates = all.some((p) => !p.localOnly) ? usable.filter((p) => !p.localOnly) : usable;
     if (!candidates.length) return null;
+
+    if (quality === 'hd') {
+      const hdProvider = candidates.find((p) => p.provider === 'fashn-max' || (!p.localOnly && p.costPerGenerationCents > 7.5));
+      if (!hdProvider) {
+        if (candidates.every((p) => p.localOnly)) {
+          return { primary: candidates[0]!, fallbacks: [], multiGarment: !!caps(candidates[0]!)!.multiGarment };
+        }
+        throw serviceUnavailable(
+          'HD_UNAVAILABLE',
+          'Le mode Haute Qualité (HD) n’est pas activé pour le moment. Utilisez le mode Standard.'
+        );
+      }
+      return { primary: hdProvider, fallbacks: [], multiGarment: !!caps(hdProvider)!.multiGarment };
+    }
 
     const policy = parseRouting(await this.ctx.settings.getValue(ROUTING_SETTING_KEY, DEFAULT_ROUTING));
     let primary = candidates[0]!;
@@ -306,9 +383,11 @@ export class TryOnService {
 
     const { person, garments: list } = await this.loadInputs(userId, input);
     const forced = opts.isAdmin ? input.provider : undefined;
+    const quality: TryOnQuality = input.quality === 'hd' ? 'hd' : 'standard';
     const selection = await this.selectProvider(
       list.map((g) => slotForCategory(g.category)),
-      forced
+      forced,
+      quality
     );
     if (!selection) {
       throw serviceUnavailable(
@@ -325,24 +404,16 @@ export class TryOnService {
 
     const generations = selection.multiGarment ? 1 : list.length;
     const estimatedCostCents = this.estimateJobCents(selection, list.length);
-    const quota = await this.quota(userId);
-    let usedFreeQuota = false;
-    let credits = 0;
-    let reservationId: string | null = null;
-    if (local) {
-      // Essai simulé : il ne consomme ni quota inclus ni crédits.
-    } else if (quota.remaining >= generations) {
-      if (quota.plan === 'free' && (await this.freeBudgetRemainingCents()) < estimatedCostCents) {
-        throw serviceUnavailable(
-          'FREE_BUDGET_EXHAUSTED',
-          'Le budget mensuel des essayages gratuits est atteint pour ce mois-ci. Aucun crédit n’a été débité.'
-        );
-      }
-      usedFreeQuota = true;
-    } else {
-      credits = generations * (await this.ctx.settings.getNumber('credits_per_generation', 1));
-      reservationId = (await this.ctx.ledger.reserve(userId, credits)).reservationId;
-    }
+    const [baseCreditsPerGen, rawFreeLimit, premiumLimit, quotaMode, eligible, freeBudgetRem] = await Promise.all([
+      this.ctx.settings.getNumber('credits_per_generation', 1),
+      this.ctx.settings.getNumber('free_monthly_generations', 3),
+      this.ctx.settings.getNumber('premium_monthly_generations', 40),
+      this.ctx.settings.getValue<string>('free_quota_mode', 'lifetime'),
+      isUserFreeTrialEligible(this.ctx.db, userId),
+      this.freeBudgetRemainingCents(),
+    ]);
+    const creditsPerGen = this.creditsPerGeneration(selection.primary, baseCreditsPerGen);
+    const isHdCost = creditsPerGen > baseCreditsPerGen || quality === 'hd';
 
     const refs: TryOnGarmentRef[] = list.map((g) => ({
       garmentId: g.id,
@@ -350,13 +421,38 @@ export class TryOnService {
       category: g.category,
       name: g.name,
     }));
+
+    let reservationId: string | null = null;
     try {
       return await this.ctx.db.transaction(async (tx) => {
-        // Plafond de dépense mensuel : la création est refusée si l'essai pouvait faire dépasser le plafond.
-        // Le contrôle et l'insertion sont atomiques et sérialisés : deux créations simultanées ne peuvent pas
-        // lire la même dépense et dépasser le plafond chacune de leur côté.
+        // Verrouiller la ligne utilisateur + le plafond global pour empêcher toute course concurrente sur les 3 essais gratuits.
+        await tx.select({ id: users.id }).from(users).where(eq(users.id, userId)).for('update');
         await tx.execute(SPEND_CAP_LOCK);
         await this.assertSpendCap(estimatedCostCents, { db: tx });
+
+        const quota = await this.quota(userId, {
+          includeInFlight: true,
+          db: tx,
+          preloaded: { rawLimit: rawFreeLimit, premiumLimit, quotaMode, eligible },
+        });
+        let usedFreeQuota = false;
+        let credits = 0;
+
+        if (local) {
+          // Essai simulé : il ne consomme ni quota inclus ni crédits.
+        } else if (!isHdCost && quota.remaining >= generations) {
+          if (quota.plan === 'free' && freeBudgetRem < estimatedCostCents) {
+            throw serviceUnavailable(
+              'FREE_BUDGET_EXHAUSTED',
+              'Le budget mensuel des essayages gratuits est atteint pour ce mois-ci. Aucun crédit n’a été débité.'
+            );
+          }
+          usedFreeQuota = true;
+        } else {
+          credits = generations * creditsPerGen;
+          reservationId = (await this.ctx.ledger.reserve(userId, credits, undefined, tx)).reservationId;
+        }
+
         const [job] = await tx
           .insert(tryonJobs)
           .values({

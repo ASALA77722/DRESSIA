@@ -7,12 +7,12 @@
     "icon": "./assets/images/icon.png",
     "scheme": "ourlet",
     "userInterfaceStyle": "dark",
-    "backgroundColor": "#0A0A0D",
+    "backgroundColor": "#08080B",
     "newArchEnabled": true,
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "fr.ourlet.app",
-      "backgroundColor": "#0A0A0D",
+      "backgroundColor": "#08080B",
       "infoPlist": {
         "NSPhotoLibraryUsageDescription": "DRESSIA a besoin d’accéder à vos photos pour ajouter vos vêtements et votre photo d’essayage. Vos photos restent privées.",
         "NSPhotoLibraryAddUsageDescription": "DRESSIA enregistre dans votre galerie les essayages que vous choisissez de conserver.",
@@ -22,7 +22,7 @@
     "android": {
       "package": "fr.ourlet.app",
       "adaptiveIcon": {
-        "backgroundColor": "#0A0A0D",
+        "backgroundColor": "#08080B",
         "foregroundImage": "./assets/images/android-icon-foreground.png",
         "backgroundImage": "./assets/images/android-icon-background.png",
         "monochromeImage": "./assets/images/android-icon-monochrome.png"
@@ -34,15 +34,15 @@
       "shortName": "DRESSIA",
       "output": "single",
       "favicon": "./assets/images/favicon.png",
-      "backgroundColor": "#0A0A0D",
-      "themeColor": "#0A0A0D"
+      "backgroundColor": "#08080B",
+      "themeColor": "#08080B"
     },
     "plugins": [
       "expo-router",
       [
         "expo-splash-screen",
         {
-          "backgroundColor": "#0A0A0D",
+          "backgroundColor": "#08080B",
           "image": "./assets/images/splash-icon.png",
           "imageWidth": 132
         }

@@ -64,7 +64,7 @@ export interface StylistProposal {
 export type OutfitSource = 'manual' | 'stylist' | 'suggestion';
 export type FileKind = 'garment' | 'person' | 'tryon';
 export type PlanKind = 'free' | 'subscription' | 'pack';
-export type LedgerReason = 'purchase' | 'subscription' | 'tryon' | 'refund' | 'admin' | 'welcome';
+export type LedgerReason = 'purchase' | 'subscription' | 'tryon' | 'refund' | 'admin' | 'welcome' | 'referral';
 export type JobStatus = 'queued' | 'processing' | 'succeeded' | 'failed';
 
 // ------------------------------------------------------------------ comptes
@@ -634,4 +634,77 @@ export const searchEvents = pgTable(
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   },
   (t) => [index('search_events_user_idx').on(t.userId)]
+);
+
+// ------------------------------------------------------------------ anti-abus, parrainage & avis authentiques
+export const freeTrialClaims = pgTable(
+  'free_trial_claims',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    canonicalEmailHash: text('canonical_email_hash').notNull(),
+    ipHash: text('ip_hash').notNull(),
+    userId: uuid('user_id').references(() => users.id, { onDelete: 'set null' }),
+    eligible: boolean('eligible').notNull().default(true),
+    reason: text('reason').notNull().default('eligible'),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    index('free_trial_claims_email_idx').on(t.canonicalEmailHash),
+    index('free_trial_claims_ip_idx').on(t.ipHash),
+    index('free_trial_claims_user_idx').on(t.userId),
+  ]
+);
+
+export const referralCodes = pgTable(
+  'referral_codes',
+  {
+    userId: uuid('user_id')
+      .primaryKey()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    code: text('code').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [uniqueIndex('referral_codes_code_idx').on(t.code)]
+);
+
+export const referrals = pgTable(
+  'referrals',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    referrerUserId: uuid('referrer_user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    referredUserId: uuid('referred_user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    code: text('code').notNull(),
+    status: text('status').$type<'pending' | 'rewarded' | 'blocked'>().notNull().default('pending'),
+    referrerCredits: integer('referrer_credits').notNull().default(2),
+    refereeCredits: integer('referee_credits').notNull().default(1),
+    blockReason: text('block_reason'),
+    rewardedAt: timestamp('rewarded_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    uniqueIndex('referrals_referred_idx').on(t.referredUserId),
+    index('referrals_referrer_idx').on(t.referrerUserId),
+  ]
+);
+
+export const reviews = pgTable(
+  'reviews',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    authorName: text('author_name').notNull(),
+    rating: integer('rating').notNull(),
+    comment: text('comment').notNull(),
+    verifiedTryonsCount: integer('verified_tryons_count').notNull().default(0),
+    isPublished: boolean('is_published').notNull().default(true),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [uniqueIndex('reviews_user_idx').on(t.userId)]
 );

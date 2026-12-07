@@ -132,12 +132,17 @@ export class CreditLedger {
   }
 
   /** Réserve des crédits pour un essayage. Échoue si le solde disponible est insuffisant. */
-  async reserve(userId: string, amount: number, jobId?: string): Promise<{ reservationId: string }> {
+  async reserve(
+    userId: string,
+    amount: number,
+    jobId?: string,
+    outerTx?: Parameters<Parameters<Db['transaction']>[0]>[0]
+  ): Promise<{ reservationId: string }> {
     if (!Number.isInteger(amount) || amount <= 0) {
       throw badRequest('INVALID_AMOUNT', 'Le nombre de crédits doit être un entier positif.');
     }
-    return this.db.transaction(async (tx) => {
-      await this.lockUser(tx, userId);
+    const run = async (tx: Parameters<Parameters<Db['transaction']>[0]>[0]) => {
+      if (!outerTx) await this.lockUser(tx, userId);
       const [heldRow] = await tx
         .select({ v: sql<number>`coalesce(sum(${creditReservations.amount}), 0)::int` })
         .from(creditReservations)
@@ -151,7 +156,8 @@ export class CreditLedger {
         .values({ userId, jobId: jobId ?? null, amount, status: 'held' })
         .returning();
       return { reservationId: row!.id };
-    });
+    };
+    return outerTx ? run(outerTx) : this.db.transaction(run);
   }
 
   /** Débite définitivement les crédits réservés (uniquement après une génération réussie). */

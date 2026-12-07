@@ -6,7 +6,7 @@ import { useApiQuery } from '@/api/hooks';
 import type { HomeData, Outfit, Proposal } from '@/api/types';
 import { GarmentCard, ProposalCard, RemoteImage, SimulatedBadge } from '@/components/garment';
 import { useToast } from '@/components/toast';
-import { Badge, Banner, Button, Card, EmptyState, Eyebrow, LinkButton, Loading, PageHeader, Row, Screen, SectionTitle, Txt } from '@/components/ui';
+import { Badge, Banner, Button, Card, EmptyState, Eyebrow, FadeInBlock, LinkButton, Loading, PageHeader, Row, Screen, SectionTitle, Txt } from '@/components/ui';
 import { useAuth } from '@/store/auth';
 import { useTheme } from '@/theme/ThemeProvider';
 import { RADIUS, SPACING } from '@/theme/tokens';
@@ -51,8 +51,9 @@ export default function HomeScreen() {
 
   const quotaText =
     data.quota.remaining > 0
-      ? `${data.quota.remaining} essai${data.quota.remaining > 1 ? 's' : ''} inclus ce mois-ci`
+      ? `${data.quota.remaining} essai${data.quota.remaining > 1 ? 's' : ''} gratuit${data.quota.remaining > 1 ? 's' : ''}`
       : `${data.credits.available} crédit${data.credits.available > 1 ? 's' : ''} disponible${data.credits.available > 1 ? 's' : ''}`;
+  const freeExhaustedNoCredits = data.quota.remaining === 0 && data.credits.available === 0;
 
   return (
     <Screen refreshControl={<RefreshControl refreshing={isRefetching} onRefresh={() => void refetch()} tintColor={colors.accent} />}>
@@ -62,58 +63,69 @@ export default function HomeScreen() {
         right={<Badge label={quotaText} tone="accent" />}
       />
 
-      <Card variant="accent" style={styles.heroCard}>
-        <Row style={{ justifyContent: 'space-between', alignItems: 'flex-start' }}>
-          <View style={{ flex: 1, gap: 6 }}>
-            <Eyebrow>STUDIO D’ESSAYAGE</Eyebrow>
-            <Txt variant="h1">Essayez un vêtement</Txt>
-          </View>
-          <View style={[styles.heroIcon, { backgroundColor: colors.accentSoft, borderColor: colors.accentBorder }]}>
-            <WandSparkles size={20} color={colors.accent} />
-          </View>
+      <FadeInBlock delay={40}>
+        <Card variant="accent" style={styles.heroCard}>
+          <Row style={{ justifyContent: 'space-between', alignItems: 'flex-start' }}>
+            <View style={{ flex: 1, gap: 6 }}>
+              <Eyebrow>STUDIO D’ESSAYAGE</Eyebrow>
+              <Txt variant="h1">Essayez un vêtement</Txt>
+            </View>
+            <View style={[styles.heroIcon, { backgroundColor: colors.accentSoft, borderColor: colors.accentBorder }]}>
+              <WandSparkles size={20} color={colors.accent} />
+            </View>
+          </Row>
+          <Txt variant="body" color={colors.textMuted}>
+            Essayez gratuitement avec vos 3 essayages offerts, découvrez le rendu DRESSIA sur vos tenues, puis achetez uniquement les crédits dont vous avez besoin.
+          </Txt>
+          {freeExhaustedNoCredits ? (
+            <Button
+              label="Vos 3 essais offerts sont utilisés · Voir les packs (dès 1,99 €)"
+              onPress={() => router.push('/profile/credits')}
+              variant="secondary"
+            />
+          ) : null}
+          {data.quickActions.tryon.available ? (
+            <Button
+              label="Essayer un vêtement"
+              onPress={() => router.push('/tryon')}
+              icon={<WandSparkles size={17} color={colors.onAccent} />}
+            />
+          ) : (
+            <Banner
+              tone="warning"
+              title="Essayage IA non configuré"
+              message="Aucun fournisseur de génération n’est activé sur le serveur. L’essayage n’est pas disponible tant qu’il n’est pas configuré ; rien n’est simulé."
+            />
+          )}
+        </Card>
+      </FadeInBlock>
+
+      <FadeInBlock delay={90}>
+        <Row gap={SPACING.sm} style={{ alignItems: 'stretch' }}>
+          <Card onPress={() => router.push('/(tabs)/dressing')} style={styles.quickTile}>
+            <View style={[styles.tileMedallion, { backgroundColor: colors.accentSoft, borderColor: colors.accentBorder }]}>
+              <Shirt size={18} color={colors.accent} />
+            </View>
+            <View style={{ gap: 2 }}>
+              <Txt variant="title">Mon dressing</Txt>
+              <Txt variant="caption" color={colors.textMuted}>Pièces et tenues</Txt>
+            </View>
+          </Card>
+
+          <Card
+            onPress={data.quickActions.stylist.available ? () => router.push('/stylist') : undefined}
+            style={[styles.quickTile, !data.quickActions.stylist.available && { opacity: 0.5 }]}
+          >
+            <View style={[styles.tileMedallion, { backgroundColor: colors.accentSoft, borderColor: colors.accentBorder }]}>
+              <Sparkles size={18} color={colors.accent} />
+            </View>
+            <View style={{ gap: 2 }}>
+              <Txt variant="title">Styliste IA</Txt>
+              <Txt variant="caption" color={colors.textMuted}>Idées sur mesure</Txt>
+            </View>
+          </Card>
         </Row>
-        <Txt variant="body" color={colors.textMuted}>
-          Choisissez une photo de vous et un ou plusieurs vêtements de votre dressing : l’IA génère un essayage réaliste.
-        </Txt>
-        {data.quickActions.tryon.available ? (
-          <Button
-            label="Essayer un vêtement"
-            onPress={() => router.push('/tryon')}
-            icon={<WandSparkles size={17} color={colors.onAccent} />}
-          />
-        ) : (
-          <Banner
-            tone="warning"
-            title="Essayage IA non configuré"
-            message="Aucun fournisseur de génération n’est activé sur le serveur. L’essayage n’est pas disponible tant qu’il n’est pas configuré ; rien n’est simulé."
-          />
-        )}
-      </Card>
-
-      <Row gap={SPACING.sm}>
-        <Card onPress={() => router.push('/(tabs)/dressing')} style={styles.quickTile}>
-          <View style={[styles.tileMedallion, { backgroundColor: colors.accentSoft, borderColor: colors.accentBorder }]}>
-            <Shirt size={18} color={colors.accent} />
-          </View>
-          <View style={{ gap: 2 }}>
-            <Txt variant="title">Mon dressing</Txt>
-            <Txt variant="caption" color={colors.textMuted}>Pièces et tenues</Txt>
-          </View>
-        </Card>
-
-        <Card
-          onPress={data.quickActions.stylist.available ? () => router.push('/stylist') : undefined}
-          style={[styles.quickTile, !data.quickActions.stylist.available && { opacity: 0.5 }]}
-        >
-          <View style={[styles.tileMedallion, { backgroundColor: colors.accentSoft, borderColor: colors.accentBorder }]}>
-            <Sparkles size={18} color={colors.accent} />
-          </View>
-          <View style={{ gap: 2 }}>
-            <Txt variant="title">Styliste IA</Txt>
-            <Txt variant="caption" color={colors.textMuted}>Idées sur mesure</Txt>
-          </View>
-        </Card>
-      </Row>
+      </FadeInBlock>
 
       <SectionTitle>Suggestions de tenues</SectionTitle>
       {data.suggestions.proposals.length ? (

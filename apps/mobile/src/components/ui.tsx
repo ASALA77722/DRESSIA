@@ -3,11 +3,13 @@ import { useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   ActivityIndicator,
   Animated,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
   TextInput,
+  useWindowDimensions,
   View,
   type StyleProp,
   type TextInputProps,
@@ -15,6 +17,7 @@ import {
   type ViewStyle,
 } from 'react-native';
 import { SafeAreaInsetsContext, SafeAreaView } from 'react-native-safe-area-context';
+import { useReducedMotion } from '../theme/motion';
 import { useTheme } from '../theme/ThemeProvider';
 import { FONTS, RADIUS, SPACING } from '../theme/tokens';
 
@@ -31,19 +34,26 @@ export function Screen({
   refreshControl?: React.ReactElement;
 }) {
   const { colors } = useTheme();
+  const reducedMotion = useReducedMotion();
+  const { width } = useWindowDimensions();
   const insets = useContext(SafeAreaInsetsContext) ?? { top: 0, bottom: 0, left: 0, right: 0 };
-  const fade = useRef(new Animated.Value(process.env.NODE_ENV === 'test' ? 1 : 0)).current;
-  const shift = useRef(new Animated.Value(process.env.NODE_ENV === 'test' ? 0 : 6)).current;
+  const fade = useRef(new Animated.Value(reducedMotion ? 1 : 0)).current;
+  const shift = useRef(new Animated.Value(reducedMotion ? 0 : 6)).current;
 
   useEffect(() => {
-    if (process.env.NODE_ENV === 'test') return;
+    if (reducedMotion) {
+      fade.setValue(1);
+      shift.setValue(0);
+      return;
+    }
     Animated.parallel([
       Animated.timing(fade, { toValue: 1, duration: 190, useNativeDriver: true }),
       Animated.timing(shift, { toValue: 0, duration: 190, useNativeDriver: true }),
     ]).start();
-  }, [fade, shift]);
+  }, [fade, shift, reducedMotion]);
 
-  const inner = padded ? <View style={styles.screenInner}>{children}</View> : children;
+  const horizontalPadding = width < 360 ? 14 : width >= 768 ? 24 : 18;
+  const inner = padded ? <View style={[styles.screenInner, { paddingHorizontal: horizontalPadding }]}>{children}</View> : children;
   const animated = (
     <Animated.View style={[!scroll && styles.flex, { opacity: fade, transform: [{ translateY: shift }] }]}>
       {inner}
@@ -54,7 +64,7 @@ export function Screen({
     <SafeAreaView style={[styles.screen, { backgroundColor: colors.background }]} edges={['top']}>
       {scroll ? (
         <ScrollView
-          contentContainerStyle={{ paddingBottom: SPACING.xl + Math.max(insets.bottom, 12) }}
+          contentContainerStyle={{ paddingBottom: SPACING.xl + Math.max(insets.bottom, 14) }}
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
           refreshControl={refreshControl}
@@ -66,6 +76,26 @@ export function Screen({
       )}
     </SafeAreaView>
   );
+}
+
+export function FadeInBlock({ children, delay = 0, style }: { children: ReactNode; delay?: number; style?: StyleProp<ViewStyle> }) {
+  const reducedMotion = useReducedMotion();
+  const opacity = useRef(new Animated.Value(reducedMotion ? 1 : 0)).current;
+  const translateY = useRef(new Animated.Value(reducedMotion ? 0 : 6)).current;
+
+  useEffect(() => {
+    if (reducedMotion) {
+      opacity.setValue(1);
+      translateY.setValue(0);
+      return;
+    }
+    Animated.parallel([
+      Animated.timing(opacity, { toValue: 1, duration: 220, delay, useNativeDriver: true }),
+      Animated.timing(translateY, { toValue: 0, duration: 220, delay, useNativeDriver: true }),
+    ]).start();
+  }, [opacity, translateY, delay, reducedMotion]);
+
+  return <Animated.View style={[{ opacity, transform: [{ translateY }] }, style]}>{children}</Animated.View>;
 }
 
 export function Row({ children, style, gap = SPACING.sm }: { children: ReactNode; style?: StyleProp<ViewStyle>; gap?: number }) {
@@ -83,20 +113,30 @@ export function Card({
   onPress?: () => void;
   variant?: 'default' | 'elevated' | 'accent';
 }) {
-  const { colors } = useTheme();
-  const surfaceStyle =
+  const { colors, isDark } = useTheme();
+  const surfaceStyle: ViewStyle =
     variant === 'accent'
       ? { backgroundColor: colors.surface, borderColor: colors.accentBorder }
       : variant === 'elevated'
         ? { backgroundColor: colors.surfaceElevated, borderColor: colors.border }
         : { backgroundColor: colors.surface, borderColor: colors.border };
 
-  const base = [styles.card, surfaceStyle, style];
+  const webDepth =
+    Platform.OS === 'web'
+      ? ({
+          boxShadow:
+            variant === 'accent'
+              ? `0 12px 32px rgba(0,0,0,${isDark ? '0.45' : '0.08'}), inset 0 1px 0 ${colors.accentSoft}`
+              : `0 8px 24px rgba(0,0,0,${isDark ? '0.32' : '0.05'})`,
+        } as unknown as ViewStyle)
+      : undefined;
+
+  const base = [styles.card, surfaceStyle, webDepth, style];
   if (!onPress) return <View style={base}>{children}</View>;
   return (
     <Pressable
       onPress={onPress}
-      style={({ pressed }) => [...base, pressed && { opacity: 0.88, transform: [{ scale: 0.985 }] }]}
+      style={({ pressed }) => [...base, pressed && { opacity: 0.9, transform: [{ scale: 0.985 }] }]}
     >
       {children}
     </Pressable>
@@ -120,9 +160,21 @@ export function Txt({
   numberOfLines?: number;
 }) {
   const { colors } = useTheme();
+  const { width } = useWindowDimensions();
+  const compactWidth = width < 360;
   const sizes: Record<Variant, TextStyle> = {
-    display: { fontSize: 36, fontFamily: FONTS.display, lineHeight: 41, letterSpacing: -0.4 },
-    h1: { fontSize: 28, fontFamily: FONTS.display, lineHeight: 33, letterSpacing: -0.2 },
+    display: {
+      fontSize: compactWidth ? 30 : 35,
+      fontFamily: FONTS.display,
+      lineHeight: compactWidth ? 35 : 40,
+      letterSpacing: -0.4,
+    },
+    h1: {
+      fontSize: compactWidth ? 24 : 28,
+      fontFamily: FONTS.display,
+      lineHeight: compactWidth ? 29 : 33,
+      letterSpacing: -0.2,
+    },
     h2: { fontSize: 20, fontFamily: FONTS.semibold, lineHeight: 26, letterSpacing: -0.2 },
     title: { fontSize: 16, fontFamily: FONTS.semibold, lineHeight: 22 },
     body: { fontSize: 15, fontFamily: FONTS.body, lineHeight: 22 },
@@ -144,7 +196,7 @@ export function Eyebrow({ children, color }: { children: string; color?: string 
       style={{
         fontSize: 11,
         fontFamily: FONTS.semibold,
-        letterSpacing: 1.8,
+        letterSpacing: 1.9,
         textTransform: 'uppercase',
         color: color ?? colors.accent,
       }}
@@ -167,13 +219,13 @@ export function PageHeader({
 }) {
   const { colors } = useTheme();
   return (
-    <Row style={{ justifyContent: 'space-between', alignItems: 'flex-end' }} gap={SPACING.md}>
-      <View style={{ flex: 1, gap: 4 }}>
+    <Row style={{ justifyContent: 'space-between', alignItems: 'flex-end', flexWrap: 'wrap' }} gap={SPACING.sm}>
+      <View style={{ flexGrow: 1, flexShrink: 1, minWidth: 200, gap: 4 }}>
         {eyebrow ? <Eyebrow>{eyebrow}</Eyebrow> : null}
         <Txt variant="display">{title}</Txt>
         {subtitle ? <Txt variant="body" color={colors.textMuted}>{subtitle}</Txt> : null}
       </View>
-      {right}
+      {right ? <View style={{ flexShrink: 0 }}>{right}</View> : null}
     </Row>
   );
 }
@@ -241,6 +293,7 @@ export function SegmentedControl<T extends string>({
             ]}
           >
             <Text
+              numberOfLines={1}
               style={{
                 color: active ? colors.accent : colors.textMuted,
                 fontFamily: active ? FONTS.semibold : FONTS.medium,
@@ -304,7 +357,16 @@ export function Button({
       ]}
     >
       {loading ? <ActivityIndicator color={palette.fg} size="small" /> : icon}
-      <Text style={{ color: palette.fg, fontFamily: FONTS.semibold, fontSize: compact ? 13.5 : 15, letterSpacing: 0.2 }}>
+      <Text
+        style={{
+          color: palette.fg,
+          fontFamily: FONTS.semibold,
+          fontSize: compact ? 13.5 : 15,
+          letterSpacing: 0.2,
+          flexShrink: 1,
+          textAlign: 'center',
+        }}
+      >
         {label}
       </Text>
     </Pressable>
@@ -492,9 +554,9 @@ const styles = StyleSheet.create({
   screenInner: {
     paddingHorizontal: 18,
     paddingTop: 14,
-    paddingBottom: 16,
+    paddingBottom: 20,
     gap: 18,
-    maxWidth: 720,
+    maxWidth: 760,
     width: '100%',
     alignSelf: 'center',
   },
@@ -524,12 +586,13 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     borderWidth: 1,
     borderRadius: RADIUS.sm,
+    minHeight: 48,
   },
   input: {
     flex: 1,
-    paddingVertical: 13,
+    paddingVertical: 12,
     paddingHorizontal: 14,
-    fontSize: 15,
+    fontSize: 16,
     fontFamily: FONTS.body,
   },
   banner: {
@@ -550,7 +613,7 @@ const styles = StyleSheet.create({
   },
   statTile: {
     flex: 1,
-    minWidth: 135,
+    minWidth: 128,
     borderWidth: 1,
     borderRadius: RADIUS.md,
     padding: 14,
@@ -567,7 +630,9 @@ const styles = StyleSheet.create({
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: 9,
+    minHeight: 38,
+    paddingVertical: 8,
+    paddingHorizontal: 8,
     borderRadius: RADIUS.pill,
   },
   emptyMedallion: {

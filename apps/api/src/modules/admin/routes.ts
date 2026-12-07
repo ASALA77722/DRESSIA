@@ -7,10 +7,12 @@ import {
   auditLogs,
   creditLedger,
   errorLogs,
+  freeTrialClaims,
   garments,
   outfits,
   payments,
   plans,
+  referrals,
   shoppingSources,
   tryonJobs,
   users,
@@ -19,6 +21,19 @@ import { encryptSecret } from '../../lib/crypto';
 import { badRequest, notFound } from '../../lib/errors';
 import { pagination, parse } from '../../lib/validation';
 import { authOf, type createAuthGuards } from '../../plugins/auth';
+import {
+  APPLE_SMALL_BUSINESS_RATE,
+  appleIapFeeCents,
+  computePackEconomics,
+  computeSubscriptionEconomics,
+  DEFAULT_STORAGE_COST_PER_TRYON_EUR_CENTS,
+  DEFAULT_VAT_RATE,
+  roundMetric,
+  splitVat,
+  stripeFeeCents,
+  unitTryOnCosts,
+  usdCentsToEurCents,
+} from '../billing/economics';
 import { tryOnEntry } from '../tryon/providers/catalog';
 import { roundCostCents } from '../tryon/providers/pricing';
 import { DEFAULT_ROUTING, parseRouting, ROUTING_SETTING_KEY, SPEND_CAP_KEY, SPEND_LOCK_KEY } from '../tryon/routing';
@@ -549,5 +564,200 @@ export function registerAdminRoutes(app: FastifyInstance, ctx: AppContext, guard
       .groupBy(sql`date_trunc('month', ${payments.createdAt})`, payments.currency)
       .orderBy(sql`date_trunc('month', ${payments.createdAt}) desc`);
     return { monthly: rows };
+  });
+
+  /**
+   * Tableau de rentabilité complet : utilisateurs gratuits vs payants, conversion, essayages standard/HD,
+   * dépenses réelles FASHN, recettes par canal (Web Stripe vs iOS App Store), TVA & frais estimés,
+   * stockage/styliste IA, marge contributive restante (distincte du bénéfice net) et coût moyen par utilisateur.
+   */
+  app.get('/admin/profitability', { preHandler: requireAdmin }, async () => {
+    const [
+      usdToEur,
+      vatRate,
+      appleIapFeeRate,
+      storageCostPerTryonEurCents,
+      totalUsersRow,
+      paidUsersRow,
+      trialAbuseRow,
+      tryonAgg,
+      aiByKindProvider,
+      paymentRows,
+      planRows,
+      referralStats,
+    ] = await Promise.all([
+      ctx.settings.getNumber('usd_to_eur', 0.92),
+      ctx.settings.getNumber('vat_rate', DEFAULT_VAT_RATE),
+      ctx.settings.getNumber('apple_iap_fee_rate', APPLE_SMALL_BUSINESS_RATE),
+      ctx.settings.getNumber('storage_cost_per_tryon_eur_cents', DEFAULT_STORAGE_COST_PER_TRYON_EUR_CENTS),
+      ctx.db.select({ total: sql<number>`count(*)::int` }).from(users),
+      ctx.db
+        .select({
+          count: sql<number>`count(distinct ${payments.userId})::int`,
+        })
+        .from(payments)
+        .where(eq(payments.status, 'succeeded')),
+      ctx.db
+        .select({
+          eligible: sql<number>`count(*) filter (where ${freeTrialClaims.eligible} = true)::int`,
+          blocked: sql<number>`count(*) filter (where ${freeTrialClaims.eligible} = false)::int`,
+        })
+        .from(freeTrialClaims)
+        .catch(() => [{ eligible: 0, blocked: 0 }]),
+      ctx.db
+        .select({
+          totalSucceeded: sql<number>`coalesce(sum(${tryonJobs.generations}) filter (where ${tryonJobs.status} = 'succeeded'), 0)::int`,
+          freeTryons: sql<number>`coalesce(sum(${tryonJobs.generations}) filter (where ${tryonJobs.status} = 'succeeded' and ${tryonJobs.usedFreeQuota} = true), 0)::int`,
+          paidTryons: sql<number>`coalesce(sum(${tryonJobs.generations}) filter (where ${tryonJobs.status} = 'succeeded' and ${tryonJobs.usedFreeQuota} = false and ${tryonJobs.creditsCharged} > 0), 0)::int`,
+          hdTryons: sql<number>`coalesce(sum(${tryonJobs.generations}) filter (where ${tryonJobs.status} = 'succeeded' and (${tryonJobs.provider} = 'fashn-max' or ${tryonJobs.creditsCharged} > ${tryonJobs.generations})), 0)::int`,
+          failedJobs: sql<number>`count(*) filter (where ${tryonJobs.status} = 'failed')::int`,
+          fashnActualUsdCents: sql<number>`coalesce(sum(${tryonJobs.actualCostCents}) filter (where ${tryonJobs.provider} in ('fashn', 'fashn-max')), 0)::float8`,
+          fashnUncertainUsdCents: sql<number>`coalesce(sum(${tryonJobs.uncertainCostCents}) filter (where ${tryonJobs.provider} in ('fashn', 'fashn-max')), 0)::float8`,
+          freeTrialsFashnUsdCents: sql<number>`coalesce(sum(coalesce(${tryonJobs.actualCostCents}, 0) + coalesce(${tryonJobs.uncertainCostCents}, 0)) filter (where ${tryonJobs.usedFreeQuota} = true and ${tryonJobs.provider} in ('fashn', 'fashn-max')), 0)::float8`,
+        })
+        .from(tryonJobs),
+      ctx.db
+        .select({
+          kind: aiUsageLogs.kind,
+          provider: aiUsageLogs.provider,
+          currency: aiUsageLogs.currency,
+          costCents: sql<number>`coalesce(sum(${aiUsageLogs.costCents}), 0)::float8`,
+        })
+        .from(aiUsageLogs)
+        .groupBy(aiUsageLogs.kind, aiUsageLogs.provider, aiUsageLogs.currency),
+      ctx.db
+        .select({
+          provider: payments.provider,
+          amountCents: payments.amountCents,
+          currency: payments.currency,
+          status: payments.status,
+        })
+        .from(payments),
+      ctx.db.select().from(plans).orderBy(plans.sortOrder),
+      ctx.db
+        .select({
+          pending: sql<number>`count(*) filter (where ${referrals.status} = 'pending')::int`,
+          rewarded: sql<number>`count(*) filter (where ${referrals.status} = 'rewarded')::int`,
+        })
+        .from(referrals)
+        .catch(() => [{ pending: 0, rewarded: 0 }]),
+    ]);
+
+    const totalUsers = totalUsersRow[0]?.total ?? 0;
+    const paidUsers = paidUsersRow[0]?.count ?? 0;
+    const freeUsers = Math.max(0, totalUsers - paidUsers);
+    const conversionRatePct = totalUsers > 0 ? Math.round((paidUsers / totalUsers) * 10000) / 100 : 0;
+
+    const tryon = tryonAgg[0]!;
+    const standardTryons = Math.max(0, tryon.totalSucceeded - tryon.hdTryons);
+
+    const toEur = (cents: number, currency: string) => (currency === 'USD' ? usdCentsToEurCents(cents, usdToEur) : cents);
+    const fashnActualEurCents = usdCentsToEurCents(tryon.fashnActualUsdCents, usdToEur);
+    const freeTrialsFashnEurCents = usdCentsToEurCents(tryon.freeTrialsFashnUsdCents, usdToEur);
+    const stylistAiEurCents = roundMetric(
+      aiByKindProvider.filter((r) => r.kind === 'stylist').reduce((acc, r) => acc + toEur(r.costCents, r.currency), 0)
+    );
+    const allAiEurCents = roundMetric(
+      aiByKindProvider.reduce((acc, r) => acc + toEur(r.costCents, r.currency), 0)
+    );
+    const estimatedStorageEurCents = roundMetric(tryon.totalSucceeded * storageCostPerTryonEurCents);
+
+    let grossEurCents = 0;
+    let refundedEurCents = 0;
+    const webStripe = { count: 0, grossEurCents: 0, feesEurCents: 0 };
+    const iosAppStore = { count: 0, grossEurCents: 0, feesEurCents: 0 };
+    const otherChannel = { count: 0, grossEurCents: 0, feesEurCents: 0 };
+
+    for (const p of paymentRows) {
+      if (p.currency !== 'EUR') continue;
+      if (p.status === 'refunded') {
+        refundedEurCents += p.amountCents;
+        continue;
+      }
+      if (p.status !== 'succeeded') continue;
+      grossEurCents += p.amountCents;
+      if (p.provider === 'stripe') {
+        webStripe.count += 1;
+        webStripe.grossEurCents += p.amountCents;
+        webStripe.feesEurCents += stripeFeeCents(p.amountCents);
+      } else if (p.provider.includes('app_store') || p.provider.startsWith('revenuecat')) {
+        iosAppStore.count += 1;
+        iosAppStore.grossEurCents += p.amountCents;
+        iosAppStore.feesEurCents += appleIapFeeCents(p.amountCents, vatRate, appleIapFeeRate);
+      } else {
+        otherChannel.count += 1;
+        otherChannel.grossEurCents += p.amountCents;
+      }
+    }
+
+    const { exVatCents: netExVatEurCents, vatCents: vatEurCents } = splitVat(grossEurCents, vatRate);
+    const paymentFeesEurCents = webStripe.feesEurCents + iosAppStore.feesEurCents + otherChannel.feesEurCents;
+    const totalVariableCostsEurCents = roundMetric(allAiEurCents + estimatedStorageEurCents);
+    const contributionMarginEurCents = roundMetric(netExVatEurCents - paymentFeesEurCents - totalVariableCostsEurCents);
+
+    const allPacks = planRows.filter((p) => p.kind === 'pack' && p.credits > 0);
+    const basePricePerCredit = allPacks.length ? Math.max(...allPacks.map((p) => p.priceCents / p.credits)) : 0;
+    const bestPack = allPacks.reduce<(typeof allPacks)[number] | null>((best, p) => {
+      if (!best) return p;
+      return p.priceCents / p.credits < best.priceCents / best.credits ? p : best;
+    }, null);
+    const assumptions = { usdToEur, vatRate, appleIapFeeRate, storageCostPerTryonEurCents };
+    const premiumPlan = planRows.find((p) => p.id === 'premium_monthly');
+
+    return {
+      generatedAt: new Date().toISOString(),
+      assumptions: { usdToEur, vatRate, appleIapFeeRate, storageCostPerTryonEurCents },
+      users: {
+        total: totalUsers,
+        freeUsers,
+        paidUsers,
+        conversionRatePct,
+        freeTrialEligibleCount: trialAbuseRow[0]?.eligible ?? 0,
+        blockedAbuseAttempts: trialAbuseRow[0]?.blocked ?? 0,
+      },
+      referrals: referralStats[0] ?? { pending: 0, rewarded: 0 },
+      tryons: {
+        totalSucceeded: tryon.totalSucceeded,
+        freeTryons: tryon.freeTryons,
+        paidTryons: tryon.paidTryons,
+        standardTryons,
+        hdTryons: tryon.hdTryons,
+        failedJobs: tryon.failedJobs,
+      },
+      costs: {
+        fashnActualUsdCents: roundMetric(tryon.fashnActualUsdCents),
+        fashnActualEurCents,
+        fashnUncertainUsdCents: roundMetric(tryon.fashnUncertainUsdCents),
+        freeTrialsFashnEurCents,
+        stylistAiEurCents,
+        allAiEurCents,
+        estimatedStorageEurCents,
+        totalVariableCostsEurCents,
+      },
+      revenue: {
+        grossEurCents,
+        refundedEurCents,
+        vatEurCents,
+        netExVatEurCents,
+        paymentFeesEurCents,
+        byChannel: { webStripe, iosAppStore, other: otherChannel },
+      },
+      profitability: {
+        contributionMarginEurCents,
+        avgCostPerUserEurCents: totalUsers > 0 ? roundMetric(totalVariableCostsEurCents / totalUsers) : 0,
+        avgFashnCostPerUserEurCents: totalUsers > 0 ? roundMetric(fashnActualEurCents / totalUsers) : 0,
+        avgRevenuePerUserEurCents: totalUsers > 0 ? roundMetric(grossEurCents / totalUsers) : 0,
+        avgRevenuePerPaidUserEurCents: paidUsers > 0 ? roundMetric(grossEurCents / paidUsers) : 0,
+        disclaimer:
+          'Marge contributive après TVA, frais de paiement, FASHN, styliste IA et stockage variable estimé. Ne constitue pas un bénéfice net (elle doit encore couvrir les coûts fixes d’hébergement Vercel/Supabase, le support, la comptabilité et les impôts).',
+      },
+      unitCosts: unitTryOnCosts(assumptions),
+      packEconomics: allPacks.map((p) => computePackEconomics(p, basePricePerCredit, bestPack?.id ?? '', assumptions)),
+      subscriptionEconomics: computeSubscriptionEconomics(
+        premiumPlan?.priceCents ?? 799,
+        premiumPlan?.monthlyGenerations ?? 40,
+        assumptions
+      ),
+    };
   });
 }

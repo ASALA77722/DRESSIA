@@ -20,6 +20,8 @@ interface Quota {
   limit: number;
   used: number;
   remaining: number;
+  oneTime?: boolean;
+  eligible?: boolean;
   credits: Credits;
 }
 
@@ -32,6 +34,7 @@ export default function TryOnScreen() {
   const { width } = useWindowDimensions();
   const [personFileId, setPersonFileId] = useState<string | null>(null);
   const [selected, setSelected] = useState<string[]>(params.garmentId ? [params.garmentId] : []);
+  const [quality, setQuality] = useState<'standard' | 'hd'>('standard');
   const [launching, setLaunching] = useState(false);
   const [uploading, setUploading] = useState(false);
 
@@ -50,12 +53,16 @@ export default function TryOnScreen() {
 
   const available = status.data?.available === true;
   const readyProviders = (status.data?.providers ?? []).filter((p) => p.ready);
+  const hdProvider = readyProviders.find((p) => p.isHd || p.provider === 'fashn-max');
   const usableGarments = (garments.data?.garments ?? []).filter((g) => g.signedUrl);
   const multiProvider = selected.length > 1 ? readyProviders.find((p) => p.provider === status.data?.routing.multiGarment) : undefined;
-  const readyProvider = multiProvider ?? readyProviders[0];
+  const readyProvider = quality === 'hd' && hdProvider ? hdProvider : (multiProvider ?? readyProviders.find((p) => !p.isHd) ?? readyProviders[0]);
   const calls = selected.length ? (readyProvider?.multiGarment ? 1 : selected.length) : 0;
+  const creditsPerCall = quality === 'hd' ? Math.max(2, readyProvider?.creditsPerGeneration ?? 2) : (readyProvider?.creditsPerGeneration ?? 1);
   const estimatedCents = calls * (readyProvider?.costPerGenerationCents ?? 0);
-  const tile = Math.max(96, (Math.min(width, 720) - 36 - SPACING.sm * 2) / 3);
+  const horizontalPad = width < 360 ? 28 : width >= 768 ? 48 : 36;
+  const cols = width >= 560 ? 4 : 3;
+  const tile = Math.floor((Math.min(width, 760) - horizontalPad - SPACING.sm * (cols - 1)) / cols);
 
   async function addPhoto(source: 'library' | 'camera') {
     try {
@@ -119,7 +126,7 @@ export default function TryOnScreen() {
     if (!(await confirmDialog(confirmation.title, confirmation.message, confirmation.confirmLabel, false))) return;
     setLaunching(true);
     try {
-      const res = await apiRequest<{ job: TryOnJob }>('/tryon', { method: 'POST', body: launchBody(personFileId, selected) });
+      const res = await apiRequest<{ job: TryOnJob }>('/tryon', { method: 'POST', body: launchBody(personFileId, selected, quality) });
       void queryClient.invalidateQueries({ queryKey: ['tryon', 'jobs'] });
       void queryClient.invalidateQueries({ queryKey: ['tryon', 'quota'] });
       router.push({ pathname: '/tryon/[id]', params: { id: res.job.id } });
@@ -247,9 +254,25 @@ export default function TryOnScreen() {
         {quota.data ? (
           <Txt variant="body" color={colors.textMuted}>
             {quota.data.remaining > 0
-              ? `${quota.data.remaining} essai${quota.data.remaining > 1 ? 's' : ''} inclus ce mois-ci (${quota.data.used}/${quota.data.limit} utilisés).`
-              : `Quota mensuel épuisé : ${quota.data.credits.available} crédit${quota.data.credits.available > 1 ? 's' : ''} disponible${quota.data.credits.available > 1 ? 's' : ''}.`}
+              ? `${quota.data.remaining} essai${quota.data.remaining > 1 ? 's' : ''} gratuit${quota.data.remaining > 1 ? 's' : ''} restant${quota.data.remaining > 1 ? 's' : ''} (${quota.data.used}/${quota.data.limit} utilisés · offerts une seule fois).`
+              : quota.data.credits.available > 0
+                ? `Essais gratuits épuisés : ${quota.data.credits.available} crédit${quota.data.credits.available > 1 ? 's' : ''} disponible${quota.data.credits.available > 1 ? 's' : ''}.`
+                : 'Vos 3 essais gratuits sont épuisés et votre solde est à 0 crédit.'}
           </Txt>
+        ) : null}
+        {hdProvider ? (
+          <Row gap={SPACING.sm} style={{ flexWrap: 'wrap' }}>
+            <Chip label="Standard · 1 crédit" selected={quality === 'standard'} onPress={() => setQuality('standard')} />
+            <Chip label={`Haute Qualité HD · ${hdProvider.creditsPerGeneration ?? 2} crédits`} selected={quality === 'hd'} onPress={() => setQuality('hd')} />
+          </Row>
+        ) : null}
+        {quality === 'hd' ? (
+          <Txt variant="caption" color={colors.warning}>
+            Le mode Haute Qualité (HD) consomme {creditsPerCall} crédits achetés par pièce et n’utilise pas les essais gratuits.
+          </Txt>
+        ) : null}
+        {quota.data && quota.data.remaining === 0 && quota.data.credits.available === 0 ? (
+          <Button label="Découvrir les packs de crédits (dès 1,99 €)" variant="secondary" onPress={() => router.push('/profile/credits')} />
         ) : null}
         {selected.length > 1 && readyProvider ? (
           <Txt variant="caption" color={colors.textMuted}>

@@ -19,6 +19,7 @@ export default function AuthScreen() {
   const [password, setPassword] = useState('');
   const [displayName, setDisplayName] = useState('');
   const [invitationCode, setInvitationCode] = useState('');
+  const [referralCode, setReferralCode] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -44,6 +45,7 @@ export default function AuthScreen() {
           password,
           displayName: displayName.trim() || undefined,
           invitationCode: invitationCode.trim(),
+          referralCode: referralCode.trim() || undefined,
         });
       } else {
         const res = await apiRequest<{ message: string; emailDelivered: boolean }>('/auth/forgot-password', {
@@ -119,6 +121,15 @@ export default function AuthScreen() {
                     placeholder="Code fourni par l’administrateur"
                     leftIcon={<KeyRound size={16} color={colors.textMuted} />}
                   />
+                  <Input
+                    label="Code de parrainage (facultatif)"
+                    value={referralCode}
+                    onChangeText={setReferralCode}
+                    autoCapitalize="characters"
+                    autoCorrect={false}
+                    placeholder="Ex. : DRS-A1B2C3"
+                    leftIcon={<Sparkles size={16} color={colors.textMuted} />}
+                  />
                 </>
               ) : null}
               <Input
@@ -152,7 +163,7 @@ export default function AuthScreen() {
               />
               {mode === 'register' ? (
                 <Txt variant="caption" color={colors.textMuted} style={{ textAlign: 'center' }}>
-                  En créant un compte, vous acceptez les conditions d’utilisation et la politique de confidentialité. Vous pouvez exporter ou supprimer vos données à tout moment.
+                  3 essayages standard offerts à la création de votre compte (une seule fois, sans abonnement ni carte bancaire). En créant un compte, vous acceptez les conditions d’utilisation et la politique de confidentialité.
                 </Txt>
               ) : null}
             </Card>

@@ -33,7 +33,9 @@ export default function NewOutfitScreen() {
 
   const list = garments.data?.garments ?? [];
   const byId = new Map(list.map((g) => [g.id, g]));
-  const tile = Math.max(96, (Math.min(width, 720) - 36 - SPACING.sm * 2) / 3);
+  const horizontalPad = width < 360 ? 28 : width >= 768 ? 48 : 36;
+  const cols = width >= 560 ? 4 : 3;
+  const tile = Math.floor((Math.min(width, 760) - horizontalPad - SPACING.sm * (cols - 1)) / cols);
 
   function toggle(id: string) {
     setSelected((current) => (current.includes(id) ? current.filter((x) => x !== id) : [...current, id]));

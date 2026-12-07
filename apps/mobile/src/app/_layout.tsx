@@ -95,7 +95,7 @@ export default function RootLayout() {
   if (!fontsLoaded) return null;
 
   return (
-    <GestureHandlerRootView style={{ flex: 1, backgroundColor: '#0A0A0D' }}>
+    <GestureHandlerRootView style={{ flex: 1, backgroundColor: '#08080B' }}>
       <SafeAreaProvider>
         <QueryClientProvider client={queryClient}>
           <ThemeProvider>

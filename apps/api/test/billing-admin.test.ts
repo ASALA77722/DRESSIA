@@ -18,20 +18,20 @@ describe('paiements, crédits et administration', () => {
 
   const auth = () => ({ authorization: `Bearer ${token}` });
 
-  it('affiche les offres avec leurs hypothèses', async () => {
+  it('masque les tarifs non validés aux utilisateurs et conserve uniquement les 3 essais gratuits uniques', async () => {
     const res = await server.app.inject({ method: 'GET', url: '/api/v1/billing/plans', headers: auth() });
     expect(res.statusCode).toBe(200);
     const body = res.json() as {
       plans: Array<{ id: string; priceCents: number; isHypothesis: boolean; kind: string }>;
-      upcoming: Array<{ id: string; priceCents: number; isHypothesis: boolean; kind: string }>;
+      previewPacks: Array<{ id: string }>;
+      upcoming: Array<{ id: string }>;
+      trial: { freeTryons: number; oneTime: boolean; eligible: boolean };
     };
-    // Seule l'offre gratuite est active ; les offres payantes sont des hypothèses désactivées, non achetables.
     expect(body.plans.map((p) => p.id)).toEqual(['free']);
-    expect(body.upcoming.map((p) => p.id)).toEqual(['premium_monthly', 'pack_10', 'pack_30', 'pack_75']);
-    expect(body.upcoming.find((p) => p.id === 'premium_monthly')!.priceCents).toBe(799);
-    expect(body.upcoming.find((p) => p.id === 'pack_75')!.priceCents).toBe(1299);
-    expect(body.upcoming.every((p) => p.isHypothesis)).toBe(true);
-    expect(res.json().notice).toContain('hypothèses');
+    expect(body.previewPacks).toEqual([]);
+    expect(body.upcoming).toEqual([]);
+    expect(body.trial).toEqual({ freeTryons: 3, oneTime: true, eligible: true });
+    expect(res.json().notice).toBeNull();
     expect(res.json().paymentMethods.web).toBe('stripe');
     expect(res.json().paymentMethods.mobile).toBeNull();
   });
@@ -42,7 +42,7 @@ describe('paiements, crédits et administration', () => {
       provider: 'stripe',
       externalId: 'cs_test_1',
       planId: 'pack_10',
-      amountCents: 299,
+      amountCents: 199,
       currency: 'EUR',
       status: 'pending',
       idempotencyKey: 'stripe:session:cs_test_1',
@@ -56,7 +56,7 @@ describe('paiements, crédits et administration', () => {
           id: 'cs_test_1',
           object: 'checkout.session',
           metadata: { userId, planId: 'pack_10' },
-          amount_total: 299,
+          amount_total: 199,
           currency: 'eur',
           mode: 'payment',
         },
@@ -93,7 +93,7 @@ describe('paiements, crédits et administration', () => {
     const [payment] = await server.handle.db.select().from(payments).where(eq(payments.externalId, 'cs_test_1'));
     expect(payment!.status).toBe('succeeded');
     const history = await server.app.inject({ method: 'GET', url: '/api/v1/billing/payments', headers: auth() });
-    expect(history.json().payments[0].amountCents).toBe(299);
+    expect(history.json().payments[0].amountCents).toBe(199);
   });
 
   it('traite les achats intégrés RevenueCat avec signature', async () => {
@@ -175,7 +175,7 @@ describe('paiements, crédits et administration', () => {
     expect(metrics.statusCode).toBe(200);
     const body = metrics.json();
     expect(body.users.total).toBeGreaterThanOrEqual(1);
-    expect(body.revenue.succeededEurCents).toBe(299);
+    expect(body.revenue.succeededEurCents).toBe(199);
     expect(body.credits.outstanding).toBe(10);
     expect(body.providers.length).toBe(9);
     expect(body.tryon.spendLocked).toBe(true);
