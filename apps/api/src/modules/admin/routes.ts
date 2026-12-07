@@ -303,6 +303,21 @@ export function registerAdminRoutes(app: FastifyInstance, ctx: AppContext, guard
     return { provider: summary };
   });
 
+  app.post('/admin/providers/:kind/:provider/check', { preHandler: requireAdmin }, async (req) => {
+    const { userId: actorId } = authOf(req);
+    const { kind, provider } = parse(z.object({ kind: z.enum(['tryon', 'llm']), provider: z.string().min(1).max(40) }), req.params);
+    const result = await ctx.providers.verifyConnection(kind, provider, ctx.fetchImpl);
+    await ctx.audit({
+      actorUserId: actorId,
+      action: 'admin.provider.check',
+      targetType: 'provider',
+      targetId: `${kind}:${provider}`,
+      metadata: { ok: result.ok, status: result.status, httpStatus: result.httpStatus },
+      ip: req.ip,
+    });
+    return result;
+  });
+
   /** État du routage des essayages : verrou de dépense, plafond de dépense, fournisseur multi-vêtements, ordre de repli. */
   app.get('/admin/tryon/routing', { preHandler: requireAdmin }, async () => {
     const providers = await ctx.providers.list('tryon');

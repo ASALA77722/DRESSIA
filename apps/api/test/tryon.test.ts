@@ -579,4 +579,43 @@ describe('essayage virtuel et crédits', () => {
     const fashn = (providers.json().providers as Array<{ provider: string; secretFingerprint: string | null }>).find((p) => p.provider === 'fashn');
     expect(fashn!.secretFingerprint).toMatch(/^sha256:[0-9a-f]{8}$/);
   });
+
+  it('vérifie la clé FASHN sans consommer de crédit et renvoie directement le résultat d’essayage', async () => {
+    // 1. Vérification sans clé sur un fournisseur sans secret (fal).
+    const missing = await server.app.inject({ method: 'POST', url: '/api/v1/admin/providers/tryon/fal/check', headers: auth() });
+    expect(missing.statusCode).toBe(200);
+    expect(missing.json()).toMatchObject({ ok: false, status: 'missing_secret' });
+
+    // 2. Clé FASHN authentifiée (404 sur un ID fictif = clé acceptée, 0 crédit consommé).
+    const probeUrls: string[] = [];
+    server.ctx.fetchImpl = async (url, init) => {
+      probeUrls.push(url);
+      expect((init?.headers as Record<string, string>)?.Authorization).toBe(`Bearer ${FASHN_KEY}`);
+      return json({ detail: 'Prediction not found' }, 404);
+    };
+    const okCheck = await server.app.inject({ method: 'POST', url: '/api/v1/admin/providers/tryon/fashn/check', headers: auth() });
+    expect(okCheck.statusCode).toBe(200);
+    expect(okCheck.json()).toMatchObject({ ok: true, status: 'verified', httpStatus: 404 });
+    expect(probeUrls[0]).toContain('/v1/status/');
+    expect(probeUrls.some((u) => u.includes('/v1/run'))).toBe(false);
+
+    // 3. Clé FASHN invalide (401).
+    server.ctx.fetchImpl = async () => json({ error: 'UnauthorizedAccess' }, 401);
+    const badCheck = await server.app.inject({ method: 'POST', url: '/api/v1/admin/providers/tryon/fashn/check', headers: auth() });
+    expect(badCheck.statusCode).toBe(200);
+    expect(badCheck.json()).toMatchObject({ ok: false, status: 'invalid_secret', httpStatus: 401 });
+
+    // 4. POST /tryon renvoie directement le job terminé avec son resultUrl (IP isolée du quota de débit des 16 tests précédents).
+    server.ctx.fetchImpl = fashnMock({ credits: 1 });
+    const created = await server.app.inject({
+      method: 'POST',
+      url: '/api/v1/tryon',
+      remoteAddress: '10.0.0.99',
+      headers: auth(),
+      payload: { personFileId, garmentIds: [topId], confirm: true },
+    });
+    expect(created.statusCode).toBe(202);
+    expect(created.json().job.status).toBe('succeeded');
+    expect(created.json().job.resultUrl).toContain('/api/v1/files/');
+  });
 });

@@ -86,8 +86,16 @@ export default function TryOnScreen() {
   const readyProviders = (status.data?.providers ?? []).filter((p) => p.ready);
   const hdProvider = readyProviders.find((p) => p.isHd || p.provider === 'fashn-max');
   const usableGarments = (garments.data?.garments ?? []).filter((g) => g.signedUrl);
-  const multiProvider = selected.length > 1 ? readyProviders.find((p) => p.provider === status.data?.routing.multiGarment) : undefined;
-  const readyProvider = quality === 'hd' && hdProvider ? hdProvider : (multiProvider ?? readyProviders.find((p) => !p.isHd) ?? readyProviders[0]);
+  const selectedGarments = usableGarments.filter((g) => selected.includes(g.id));
+  const selectedSlots = selectedGarments.map((g) => g.slot);
+  const supportingProviders = selectedSlots.length
+    ? readyProviders.filter((p) => !p.supportedSlots?.length || selectedSlots.every((s) => p.supportedSlots.includes(s)))
+    : readyProviders;
+  const multiProvider = selected.length > 1 ? supportingProviders.find((p) => p.provider === status.data?.routing.multiGarment) : undefined;
+  const readyProvider =
+    quality === 'hd' && hdProvider
+      ? hdProvider
+      : (multiProvider ?? supportingProviders.find((p) => !p.isHd) ?? supportingProviders[0] ?? readyProviders[0]);
   const calls = selected.length ? (readyProvider?.multiGarment ? 1 : selected.length) : 0;
   const creditsPerCall = quality === 'hd' ? Math.max(2, readyProvider?.creditsPerGeneration ?? 2) : (readyProvider?.creditsPerGeneration ?? 1);
   const estimatedCents = calls * (readyProvider?.costPerGenerationCents ?? 0);

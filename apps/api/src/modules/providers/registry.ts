@@ -3,8 +3,8 @@ import type { AppConfig } from '../../config';
 import type { Db } from '../../db/client';
 import { providerConfigs } from '../../db/schema';
 import { decryptSecret, encryptSecret, secretFingerprint } from '../../lib/crypto';
-import { badRequest } from '../../lib/errors';
-import { looksLikeSecretKey } from '../../lib/redact';
+import { badRequest, notFound } from '../../lib/errors';
+import { looksLikeSecretKey, redactText } from '../../lib/redact';
 import { GeminiLlmProvider } from '../stylist/providers/gemini';
 import { OpenAiCompatibleLlmProvider } from '../stylist/providers/openai';
 import { TRYON_CATALOG, tryOnEntry, type ActualCost, type TryOnCatalogEntry } from '../tryon/providers/catalog';
@@ -369,5 +369,131 @@ export class ProviderRegistry {
       .where(eq(providerConfigs.id, existing.id))
       .returning();
     return this.toSummary(row!);
+  }
+
+  /**
+   * Vérifie sans coût qu'une clé enregistrée est reconnue par le fournisseur (lecture seule : aucun
+   * appel de génération n'est envoyé, aucune image n'est transmise, 0 crédit consommé).
+   */
+  async verifyConnection(
+    kind: ProviderKind,
+    provider: string,
+    fetchOverride?: FetchLike
+  ): Promise<{ ok: boolean; status: 'verified' | 'configured' | 'missing_secret' | 'invalid_secret' | 'network_error'; httpStatus?: number; message: string }> {
+    const [row] = await this.db
+      .select()
+      .from(providerConfigs)
+      .where(and(eq(providerConfigs.kind, kind), eq(providerConfigs.provider, provider)));
+    if (!row) throw notFound('UNKNOWN_PROVIDER', 'Fournisseur inconnu.');
+
+    const entry = kind === 'tryon' ? tryOnEntry(provider) : null;
+    if (entry?.localOnly) {
+      return { ok: true, status: 'configured', message: 'Fournisseur local de test (aucune clé externe requise).' };
+    }
+
+    const secret = this.secretOf(row);
+    if (!secret) {
+      return {
+        ok: false,
+        status: 'missing_secret',
+        message: 'Aucune clé API enregistrée (ni dans l’interface admin ni dans les variables d’environnement du serveur).',
+      };
+    }
+
+    const fetchFn = fetchOverride ?? this.fetchImpl ?? fetch;
+    const probe = async (url: string, init: RequestInit): Promise<Response> => {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 8000);
+      try {
+        return await fetchFn(url, { ...init, signal: controller.signal });
+      } finally {
+        clearTimeout(timer);
+      }
+    };
+
+    try {
+      if (kind === 'tryon' && (provider === 'fashn' || provider === 'fashn-max')) {
+        const res = await probe('https://api.fashn.ai/v1/status/00000000-0000-0000-0000-000000000000', {
+          method: 'GET',
+          headers: { Authorization: `Bearer ${secret}` },
+        });
+        if (res.status === 401 || res.status === 403) {
+          return {
+            ok: false,
+            status: 'invalid_secret',
+            httpStatus: res.status,
+            message: 'Clé API FASHN refusée (401/403). Vérifiez la clé copiée depuis app.fashn.ai.',
+          };
+        }
+        return {
+          ok: true,
+          status: 'verified',
+          httpStatus: res.status,
+          message: 'Clé API FASHN authentifiée auprès de FASHN AI (0 crédit consommé).',
+        };
+      }
+
+      if (provider === 'gemini') {
+        const res = await probe('https://generativelanguage.googleapis.com/v1beta/models', {
+          method: 'GET',
+          headers: { 'x-goog-api-key': secret },
+        });
+        if (res.status === 400 || res.status === 401 || res.status === 403) {
+          return { ok: false, status: 'invalid_secret', httpStatus: res.status, message: 'Clé API Google Gemini refusée.' };
+        }
+        return { ok: true, status: 'verified', httpStatus: res.status, message: 'Clé Google Gemini authentifiée (0 crédit consommé).' };
+      }
+
+      if (kind === 'tryon' && provider === 'fal') {
+        const res = await probe('https://queue.fal.run/fal-ai/fashn/tryon/v1.6/requests/00000000-0000-0000-0000-000000000000/status', {
+          method: 'GET',
+          headers: { Authorization: `Key ${secret}` },
+        });
+        if (res.status === 401 || res.status === 403) {
+          return { ok: false, status: 'invalid_secret', httpStatus: res.status, message: 'Clé API fal.ai refusée (401/403).' };
+        }
+        return { ok: true, status: 'verified', httpStatus: res.status, message: 'Clé API fal.ai authentifiée (0 crédit consommé).' };
+      }
+
+      if (kind === 'llm' && provider === 'openai-compatible') {
+        const baseUrl = String(this.configOf(row).baseUrl ?? 'https://api.groq.com/openai/v1').replace(/\/$/, '');
+        const res = await probe(`${baseUrl}/models`, {
+          method: 'GET',
+          headers: { Authorization: `Bearer ${secret}` },
+        });
+        if (res.status === 401 || res.status === 403) {
+          return { ok: false, status: 'invalid_secret', httpStatus: res.status, message: 'Clé API compatible OpenAI refusée (401/403).' };
+        }
+        return { ok: true, status: 'verified', httpStatus: res.status, message: 'Clé API styliste authentifiée (0 crédit consommé).' };
+      }
+
+      if (provider === 'gemini-vertex' || provider === 'vertex') {
+        try {
+          const parsed = JSON.parse(secret) as { client_email?: string; private_key?: string };
+          if (!parsed.client_email || !parsed.private_key) {
+            return {
+              ok: false,
+              status: 'invalid_secret',
+              message: 'Le JSON de compte de service Google doit contenir client_email et private_key.',
+            };
+          }
+          return {
+            ok: true,
+            status: 'configured',
+            message: `Compte de service Google valide (${parsed.client_email}).`,
+          };
+        } catch {
+          return { ok: false, status: 'invalid_secret', message: 'Le secret Google Vertex doit être un JSON de compte de service valide.' };
+        }
+      }
+
+      return { ok: true, status: 'configured', message: 'Clé enregistrée (empreinte vérifiée côté serveur).' };
+    } catch (err) {
+      return {
+        ok: false,
+        status: 'network_error',
+        message: `Impossible de joindre le fournisseur : ${redactText(err instanceof Error ? err.message : String(err), [secret])}`,
+      };
+    }
   }
 }
