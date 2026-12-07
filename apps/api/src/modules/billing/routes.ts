@@ -4,7 +4,7 @@ import Stripe from 'stripe';
 import { z } from 'zod';
 import type { AppContext } from '../../context';
 import { payments, plans, reviews, subscriptions, tryonJobs, users } from '../../db/schema';
-import { badRequest, conflict, forbidden, notFound, serviceUnavailable, unauthorized } from '../../lib/errors';
+import { badRequest, forbidden, notFound, serviceUnavailable, unauthorized } from '../../lib/errors';
 import { parse } from '../../lib/validation';
 import { authOf, type createAuthGuards } from '../../plugins/auth';
 import {
@@ -18,6 +18,13 @@ import {
   unitTryOnCosts,
 } from './economics';
 import { claimReferralCode, getReferralSummary, settleReferralOnFirstPurchase } from './referrals';
+import {
+  activateSubscription,
+  createStripeCheckoutSession,
+  detectStripeMode,
+  getStripeClient,
+  handleStripeWebhookEvent,
+} from './stripe';
 import { isUserFreeTrialEligible } from './trial-guard';
 
 const checkoutSchema = z.object({
@@ -29,45 +36,6 @@ const reviewSchema = z.object({
   rating: z.number().int().min(1).max(5),
   comment: z.string().trim().min(10, 'Votre avis doit contenir au moins 10 caractères.').max(500),
 });
-
-function stripeClient(ctx: AppContext): Stripe | null {
-  const key = ctx.config.secrets.stripeSecretKey;
-  return key ? new Stripe(key) : null;
-}
-
-/** Fin de période d'un abonnement Stripe, compatible avec les versions récentes de l'API. */
-function periodEnd(sub: Stripe.Subscription): Date | null {
-  const legacy = (sub as unknown as { current_period_end?: number }).current_period_end;
-  const item = sub.items?.data?.[0] as unknown as { current_period_end?: number } | undefined;
-  const ts = legacy ?? item?.current_period_end;
-  return typeof ts === 'number' ? new Date(ts * 1000) : null;
-}
-
-async function activateSubscription(
-  ctx: AppContext,
-  userId: string,
-  provider: string,
-  externalId: string,
-  planId: string,
-  endsAt: Date | null
-): Promise<void> {
-  await ctx.db
-    .insert(subscriptions)
-    .values({
-      userId,
-      provider,
-      externalId,
-      planId,
-      status: 'active',
-      currentPeriodStart: new Date(),
-      currentPeriodEnd: endsAt,
-    })
-    .onConflictDoUpdate({
-      target: [subscriptions.provider, subscriptions.externalId],
-      set: { status: 'active', planId, currentPeriodEnd: endsAt, updatedAt: new Date() },
-    });
-  await ctx.db.update(users).set({ plan: 'premium', planExpiresAt: endsAt, updatedAt: new Date() }).where(eq(users.id, userId));
-}
 
 export function registerBillingRoutes(app: FastifyInstance, ctx: AppContext, guards: ReturnType<typeof createAuthGuards>): void {
   const { requireAuth } = guards;
@@ -105,8 +73,8 @@ export function registerBillingRoutes(app: FastifyInstance, ctx: AppContext, gua
     const previewPacks = isAdmin ? allPacks.filter((p) => !p.isActive || p.isHypothesis).map(enrich) : [];
 
     const stripeKey = ctx.config.secrets.stripeSecretKey;
-    const stripeIsLive = !!stripeKey && stripeKey.startsWith('sk_live_');
-    const webEnabled = !!stripeKey && (!stripeIsLive || livePaymentsEnabled === true);
+    const stripeMode = detectStripeMode(stripeKey);
+    const webEnabled = !!stripeKey && (stripeMode === 'test' || livePaymentsEnabled === true);
     const mobileEnabled = !!ctx.config.secrets.revenueCatWebhookSecret && livePaymentsEnabled === true;
 
     return {
@@ -129,6 +97,7 @@ export function registerBillingRoutes(app: FastifyInstance, ctx: AppContext, gua
         web: {
           provider: 'stripe',
           configured: !!stripeKey,
+          mode: stripeMode,
           active: webEnabled,
           feePercent: STRIPE_EU_PERCENT_RATE * 100,
           feeFixedCents: STRIPE_EU_FIXED_CENTS,
@@ -158,10 +127,20 @@ export function registerBillingRoutes(app: FastifyInstance, ctx: AppContext, gua
       .select({
         id: payments.id,
         provider: payments.provider,
+        externalId: payments.externalId,
         planId: payments.planId,
         amountCents: payments.amountCents,
+        stripeFeeCents: payments.stripeFeeCents,
+        vatCents: payments.vatCents,
+        netCents: payments.netCents,
+        refundedCents: payments.refundedCents,
         currency: payments.currency,
         status: payments.status,
+        paymentMethodType: payments.paymentMethodType,
+        receiptUrl: payments.receiptUrl,
+        failureMessage: payments.failureMessage,
+        refundedAt: payments.refundedAt,
+        livemode: payments.livemode,
         createdAt: payments.createdAt,
       })
       .from(payments)
@@ -178,80 +157,34 @@ export function registerBillingRoutes(app: FastifyInstance, ctx: AppContext, gua
   app.post('/billing/checkout', { preHandler: requireAuth, config: { rateLimit: { max: 10, timeWindow: '10 minutes' } } }, async (req) => {
     const { userId } = authOf(req);
     const body = parse(checkoutSchema, req.body);
-    const stripe = stripeClient(ctx);
-    if (!stripe) {
-      throw serviceUnavailable('BILLING_UNAVAILABLE', 'Le paiement n’est pas configuré (clé Stripe absente). Aucun montant n’a été débité.');
-    }
-    const stripeKey = ctx.config.secrets.stripeSecretKey ?? '';
-    const liveAuthorized = (await ctx.settings.getValue<boolean>('payments_live_enabled', false)) === true;
-    if (stripeKey.startsWith('sk_live_') && !liveAuthorized) {
-      throw serviceUnavailable(
-        'BILLING_LOCKED',
-        'Les paiements réels sont verrouillés en attente d’autorisation administrateur. Aucun montant n’a été débité.'
-      );
-    }
+    return createStripeCheckoutSession(ctx, userId, body.planId, body.idempotencyKey);
+  });
 
-    const [plan] = await ctx.db.select().from(plans).where(and(eq(plans.id, body.planId), eq(plans.isActive, true)));
-    if (!plan || plan.kind === 'free' || plan.isHypothesis) throw notFound('PLAN_NOT_FOUND', 'Offre introuvable ou non validée.');
-
-    const clientIdem = body.idempotencyKey;
-    if (clientIdem) {
-      const [existing] = await ctx.db
-        .select()
-        .from(payments)
-        .where(eq(payments.idempotencyKey, `stripe:req:${userId}:${plan.id}:${clientIdem}`))
-        .limit(1);
-      if (existing) {
-        if (existing.status === 'succeeded') {
-          throw conflict('DUPLICATE_PAYMENT', 'Ce paiement a déjà été validé.');
-        }
-        const rawUrl = (existing.raw as { checkoutUrl?: string } | null)?.checkoutUrl;
-        if (rawUrl) return { url: rawUrl, sessionId: existing.externalId };
-      }
-    }
-
-    const idempotencyKey = `checkout:${userId}:${plan.id}:${clientIdem ?? crypto.randomUUID()}`;
-    const base = ctx.config.publicBaseUrl;
-    const session = await stripe.checkout.sessions.create(
-      {
-        mode: plan.kind === 'subscription' ? 'subscription' : 'payment',
-        line_items: [
-          {
-            quantity: 1,
-            price_data: {
-              currency: plan.currency.toLowerCase(),
-              unit_amount: plan.priceCents,
-              product_data: { name: `${ctx.config.brandName} — ${plan.name}` },
-              ...(plan.kind === 'subscription' ? { recurring: { interval: 'month' as const } } : {}),
-            },
-          },
-        ],
-        client_reference_id: userId,
-        metadata: { userId, planId: plan.id },
-        success_url: `${base}/billing/success?session_id={CHECKOUT_SESSION_ID}`,
-        cancel_url: `${base}/billing/cancel`,
-      },
-      { idempotencyKey }
-    );
-    await ctx.db
-      .insert(payments)
-      .values({
-        userId,
-        provider: 'stripe',
-        externalId: session.id,
-        planId: plan.id,
-        amountCents: plan.priceCents,
-        currency: plan.currency,
-        status: 'pending',
-        idempotencyKey: clientIdem ? `stripe:req:${userId}:${plan.id}:${clientIdem}` : `stripe:session:${session.id}`,
-        raw: { checkoutUrl: session.url, mode: session.mode },
+  app.get('/billing/checkout/:sessionId', { preHandler: requireAuth }, async (req) => {
+    const { userId } = authOf(req);
+    const { sessionId } = parse(z.object({ sessionId: z.string().trim().min(1).max(200) }), req.params);
+    const [payment] = await ctx.db
+      .select({
+        id: payments.id,
+        externalId: payments.externalId,
+        planId: payments.planId,
+        amountCents: payments.amountCents,
+        currency: payments.currency,
+        status: payments.status,
+        failureMessage: payments.failureMessage,
+        receiptUrl: payments.receiptUrl,
+        livemode: payments.livemode,
+        createdAt: payments.createdAt,
       })
-      .onConflictDoNothing();
-    return { url: session.url, sessionId: session.id };
+      .from(payments)
+      .where(and(eq(payments.userId, userId), eq(payments.provider, 'stripe'), eq(payments.externalId, sessionId)))
+      .limit(1);
+    if (!payment) throw notFound('PAYMENT_NOT_FOUND', 'Session de paiement introuvable.');
+    return { payment };
   });
 
   app.post('/billing/webhook/stripe', async (req, reply) => {
-    const stripe = stripeClient(ctx);
+    const stripe = getStripeClient(ctx);
     const secret = ctx.config.secrets.stripeWebhookSecret;
     if (!stripe || !secret) throw serviceUnavailable('BILLING_UNAVAILABLE', 'Webhook Stripe non configuré.');
     const signature = req.headers['stripe-signature'];
@@ -262,108 +195,8 @@ export function registerBillingRoutes(app: FastifyInstance, ctx: AppContext, gua
     } catch {
       throw badRequest('INVALID_SIGNATURE', 'Signature Stripe invalide.');
     }
-
-    if (event.type === 'checkout.session.completed') {
-      const session = event.data.object as Stripe.Checkout.Session;
-      const userId = session.metadata?.userId;
-      const planId = session.metadata?.planId;
-      if (userId && planId) {
-        const result = await ctx.db.transaction(async (tx) => {
-          const [payment] = await tx
-            .select()
-            .from(payments)
-            .where(and(eq(payments.provider, 'stripe'), eq(payments.externalId, session.id)))
-            .for('update');
-          if (!payment || payment.status === 'succeeded') return null;
-          const [plan] = await tx.select().from(plans).where(eq(plans.id, planId));
-          if (!plan) return null;
-          await tx
-            .update(payments)
-            .set({
-              status: 'succeeded',
-              amountCents: session.amount_total ?? plan.priceCents,
-              currency: (session.currency ?? plan.currency).toUpperCase(),
-              raw: { eventId: event.id, mode: session.mode },
-              updatedAt: new Date(),
-            })
-            .where(eq(payments.id, payment.id));
-          return { paymentId: payment.id, plan };
-        });
-
-        if (result) {
-          const { paymentId, plan } = result;
-          if (plan.kind === 'pack' && plan.credits > 0) {
-            // Clé d'idempotence = événement Stripe : un même paiement ne crédite jamais deux fois.
-            await ctx.ledger.grant(userId, plan.credits, 'purchase', `stripe:${event.id}`, {
-              description: `Achat ${plan.name}`,
-              referenceType: 'payment',
-              referenceId: paymentId,
-            });
-            await settleReferralOnFirstPurchase(ctx, userId, paymentId).catch(() => undefined);
-          } else if (plan.kind === 'subscription' && typeof session.subscription === 'string') {
-            const sub = await stripe.subscriptions.retrieve(session.subscription);
-            await activateSubscription(ctx, userId, 'stripe', sub.id, plan.id, periodEnd(sub));
-          }
-          await ctx.audit({ actorUserId: userId, action: 'billing.payment_succeeded', targetType: 'payment', targetId: paymentId, metadata: { planId } });
-        }
-      }
-    } else if (event.type === 'charge.refunded') {
-      const charge = event.data.object as Stripe.Charge;
-      const paymentIntentId = typeof charge.payment_intent === 'string' ? charge.payment_intent : null;
-      if (paymentIntentId) {
-        const sessionsList = await stripe.checkout.sessions.list({ payment_intent: paymentIntentId, limit: 1 }).catch(() => null);
-        const sessionId = sessionsList?.data?.[0]?.id;
-        if (sessionId) {
-          await ctx.db
-            .update(payments)
-            .set({ status: 'refunded', updatedAt: new Date() })
-            .where(and(eq(payments.provider, 'stripe'), eq(payments.externalId, sessionId)));
-          await ctx.audit({ action: 'billing.payment_refunded', targetType: 'payment', targetId: sessionId });
-        }
-      }
-    } else if (event.type === 'invoice.paid') {
-      const invoice = event.data.object as Stripe.Invoice;
-      const subId =
-        (invoice.parent?.subscription_details?.subscription as string | undefined) ??
-        ((invoice as unknown as { subscription?: string }).subscription || undefined);
-      if (subId) {
-        const [sub] = await ctx.db.select().from(subscriptions).where(and(eq(subscriptions.provider, 'stripe'), eq(subscriptions.externalId, subId)));
-        if (sub) {
-          const remote = await stripe.subscriptions.retrieve(subId);
-          const endsAt = periodEnd(remote);
-          await activateSubscription(ctx, sub.userId, 'stripe', subId, sub.planId ?? 'premium_monthly', endsAt);
-          await ctx.db
-            .insert(payments)
-            .values({
-              userId: sub.userId,
-              provider: 'stripe',
-              externalId: invoice.id,
-              planId: sub.planId,
-              amountCents: invoice.amount_paid ?? 0,
-              currency: (invoice.currency ?? 'eur').toUpperCase(),
-              status: 'succeeded',
-              idempotencyKey: `stripe:invoice:${invoice.id}`,
-            })
-            .onConflictDoNothing();
-        }
-      }
-    } else if (event.type === 'customer.subscription.deleted') {
-      const sub = event.data.object as Stripe.Subscription;
-      await ctx.db
-        .update(subscriptions)
-        .set({ status: 'canceled', updatedAt: new Date() })
-        .where(and(eq(subscriptions.provider, 'stripe'), eq(subscriptions.externalId, sub.id)));
-      const [row] = await ctx.db.select().from(subscriptions).where(and(eq(subscriptions.provider, 'stripe'), eq(subscriptions.externalId, sub.id)));
-      if (row) {
-        const [other] = await ctx.db
-          .select({ id: subscriptions.id })
-          .from(subscriptions)
-          .where(and(eq(subscriptions.userId, row.userId), eq(subscriptions.status, 'active')))
-          .limit(1);
-        if (!other) await ctx.db.update(users).set({ plan: 'free', planExpiresAt: null }).where(eq(users.id, row.userId));
-      }
-    }
-    return reply.code(200).send({ received: true });
+    const result = await handleStripeWebhookEvent(ctx, stripe, event);
+    return reply.code(200).send(result);
   });
 
   /** Achats intégrés iOS/Android (via RevenueCat). La signature est le jeton d'autorisation configuré côté RevenueCat. */

@@ -7,6 +7,7 @@ import { apiRequest, errorMessage } from '@/api/client';
 import { formatDate, useApiQuery } from '@/api/hooks';
 import type { Credits, Garment, PersonPhoto, TryOnJob, TryOnStatus } from '@/api/types';
 import { RemoteImage } from '@/components/garment';
+import { TryOnExampleShowcase } from '@/components/TryOnExampleShowcase';
 import { useToast } from '@/components/toast';
 import { Badge, Banner, Button, Card, Chip, EmptyState, Loading, PageHeader, Row, Screen, SectionTitle, Txt } from '@/components/ui';
 import { useTheme } from '@/theme/ThemeProvider';
@@ -174,6 +175,9 @@ export default function TryOnScreen() {
       )}
 
       <SectionTitle>1. Votre photo</SectionTitle>
+      <Card style={{ gap: SPACING.sm }}>
+        <TryOnExampleShowcase compact />
+      </Card>
       <Txt variant="body" color={colors.textMuted}>
         Une photo de face, bien éclairée, sur fond simple. Elle reste privée : elle n’est jamais publiée.
       </Txt>

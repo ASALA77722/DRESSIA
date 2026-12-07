@@ -1,8 +1,9 @@
 import { useQueryClient } from '@tanstack/react-query';
+import { useLocalSearchParams } from 'expo-router';
 import * as WebBrowser from 'expo-web-browser';
-import { Check, Coins, CreditCard, Crown, Gift, MessageSquareHeart, ShieldCheck, Sparkles, Star } from 'lucide-react-native';
-import { useState } from 'react';
-import { Platform, Pressable, StyleSheet, View } from 'react-native';
+import { Check, Coins, CreditCard, Crown, ExternalLink, Gift, MessageSquareHeart, ShieldCheck, Sparkles, Star } from 'lucide-react-native';
+import { useEffect, useState } from 'react';
+import { Linking, Platform, Pressable, StyleSheet, View } from 'react-native';
 import { apiRequest, errorMessage } from '@/api/client';
 import { formatDate, formatPrice, useApiQuery } from '@/api/hooks';
 import type { Credits, LedgerEntry, Plan, ReferralSummary, ReviewsResponse } from '@/api/types';
@@ -16,10 +17,16 @@ import { makeUuid } from '@/utils/uuid';
 interface Payment {
   id: string;
   provider: string;
-  planId: string;
+  externalId?: string;
+  planId: string | null;
   amountCents: number;
+  refundedCents?: number;
   currency: string;
-  status: string;
+  status: 'pending' | 'succeeded' | 'failed' | 'refunded' | string;
+  paymentMethodType?: string | null;
+  receiptUrl?: string | null;
+  failureMessage?: string | null;
+  livemode?: boolean;
   createdAt: string;
 }
 
@@ -28,7 +35,10 @@ interface PlansResponse {
   previewPacks?: Plan[];
   trial: { freeTryons: number; oneTime: boolean; eligible: boolean };
   paymentMethods: { web: string | null; mobile: string | null };
-  paymentChannels: { livePaymentsEnabled: boolean };
+  paymentChannels: {
+    livePaymentsEnabled: boolean;
+    web?: { mode?: 'unconfigured' | 'test' | 'live'; active?: boolean };
+  };
 }
 
 interface QuotaResponse {
@@ -72,7 +82,9 @@ export default function CreditsScreen() {
   const { colors } = useTheme();
   const toast = useToast();
   const queryClient = useQueryClient();
+  const params = useLocalSearchParams<{ checkout?: string; session_id?: string }>();
   const [buying, setBuying] = useState<string | null>(null);
+  const [checkoutBanner, setCheckoutBanner] = useState<{ tone: 'success' | 'info' | 'warning'; title: string; message: string } | null>(null);
   const [referralInput, setReferralInput] = useState('');
   const [claimingRef, setClaimingRef] = useState(false);
   const [rating, setRating] = useState(5);
@@ -87,11 +99,65 @@ export default function CreditsScreen() {
   const reviews = useApiQuery<ReviewsResponse>(['billing', 'reviews'], '/billing/reviews');
 
   const stripeReady = plans.data?.paymentMethods.web === 'stripe';
+  const stripeMode = plans.data?.paymentChannels.web?.mode ?? 'unconfigured';
   const liveEnabled = plans.data?.paymentChannels.livePaymentsEnabled === true;
+  const canCheckoutWeb = stripeReady && (stripeMode === 'test' || liveEnabled);
   const activePacks = (plans.data?.plans ?? []).filter((p) => p.kind === 'pack');
   const previewPacks = user?.role === 'admin' ? (plans.data?.previewPacks ?? []) : [];
   const displayedPacks = activePacks.length ? activePacks : previewPacks;
   const isPreviewMode = activePacks.length === 0 && previewPacks.length > 0;
+
+  useEffect(() => {
+    if (params.checkout === 'cancel') {
+      setCheckoutBanner({
+        tone: 'info',
+        title: 'Paiement annulé',
+        message: 'La page de paiement a été fermée avant confirmation. Aucun montant n’a été débité.',
+      });
+      return;
+    }
+    if (params.checkout === 'success' && params.session_id) {
+      let active = true;
+      const pollSession = async (attempt = 0) => {
+        try {
+          const res = await apiRequest<{ payment: Payment }>(`/billing/checkout/${encodeURIComponent(params.session_id!)}`);
+          if (!active) return;
+          if (res.payment.status === 'succeeded') {
+            setCheckoutBanner({
+              tone: 'success',
+              title: 'Paiement confirmé',
+              message: 'Vos crédits ont été ajoutés automatiquement après validation Stripe.',
+            });
+            void Promise.all([credits.refetch(), payments.refetch(), referral.refetch(), refresh()]);
+            void queryClient.invalidateQueries({ queryKey: ['home'] });
+            return;
+          }
+          if (res.payment.status === 'failed') {
+            setCheckoutBanner({
+              tone: 'warning',
+              title: 'Paiement non abouti',
+              message: res.payment.failureMessage ?? 'Le paiement a été refusé ou annulé. Aucun crédit n’a été ajouté.',
+            });
+            return;
+          }
+          if (attempt < 4) {
+            setCheckoutBanner({
+              tone: 'info',
+              title: 'Confirmation en cours',
+              message: 'Nous attendons la confirmation sécurisée de Stripe avant d’attribuer vos crédits.',
+            });
+            setTimeout(() => void pollSession(attempt + 1), 1500);
+          }
+        } catch {
+          // Session introuvable ou hors ligne : ne rien inventer.
+        }
+      };
+      void pollSession();
+      return () => {
+        active = false;
+      };
+    }
+  }, [params.checkout, params.session_id]);
 
   // Hiérarchie commerciale : mettre le pack le plus avantageux (75 crédits) en tête.
   const orderedPacks = [...displayedPacks].sort((a, b) => {
@@ -171,6 +237,8 @@ export default function CreditsScreen() {
   return (
     <Screen>
       <PageHeader eyebrow="ATELIER DRESSIA · CRÉDITS" title="Votre solde et nos formules" />
+
+      {checkoutBanner ? <Banner tone={checkoutBanner.tone} title={checkoutBanner.title} message={checkoutBanner.message} /> : null}
 
       {/* Carte Héro : Solde et essai gratuit unique */}
       <Card variant="accent" style={styles.heroCard}>
@@ -311,7 +379,7 @@ export default function CreditsScreen() {
                     ))}
                 </View>
 
-                {!isPreviewMode && Platform.OS === 'web' && stripeReady && liveEnabled ? (
+                {!isPreviewMode && Platform.OS === 'web' && canCheckoutWeb ? (
                   <Button
                     label={`Choisir ${plan.credits} crédits · ${formatPrice(plan.priceCents, plan.currency)}`}
                     onPress={() => void buy(plan)}
@@ -461,17 +529,42 @@ export default function CreditsScreen() {
       <SectionTitle>Facturation</SectionTitle>
       {payments.data?.payments.length ? (
         payments.data.payments.map((payment) => (
-          <Card key={payment.id}>
-            <Row style={{ justifyContent: 'space-between' }}>
-              <View style={{ flex: 1, gap: 2 }}>
-                <Txt variant="label">{payment.planId}</Txt>
-                <Txt variant="caption" color={colors.textMuted}>{formatDate(payment.createdAt)}</Txt>
+          <Card key={payment.id} style={{ gap: 8 }}>
+            <Row style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+              <View style={{ flex: 1, minWidth: 160, gap: 2 }}>
+                <Row gap={6} style={{ flexWrap: 'wrap' }}>
+                  <Txt variant="label">{payment.planId ?? 'Pack de crédits'}</Txt>
+                  {payment.livemode === false ? <Badge label="Mode test" tone="neutral" /> : null}
+                </Row>
+                <Txt variant="caption" color={colors.textMuted}>
+                  {formatDate(payment.createdAt)}
+                  {payment.paymentMethodType ? ` · ${payment.paymentMethodType}` : ''}
+                </Txt>
               </View>
               <Badge
                 label={`${formatPrice(payment.amountCents, payment.currency)} · ${STATUS_LABELS[payment.status] ?? payment.status}`}
-                tone={payment.status === 'succeeded' ? 'success' : payment.status === 'failed' ? 'danger' : 'neutral'}
+                tone={payment.status === 'succeeded' ? 'success' : payment.status === 'failed' ? 'danger' : payment.status === 'refunded' ? 'warning' : 'neutral'}
               />
             </Row>
+            {payment.failureMessage ? (
+              <Txt variant="caption" color={colors.danger}>{payment.failureMessage}</Txt>
+            ) : null}
+            {payment.status === 'refunded' && payment.refundedCents ? (
+              <Txt variant="caption" color={colors.warning}>
+                Montant remboursé : {formatPrice(payment.refundedCents, payment.currency)}
+              </Txt>
+            ) : null}
+            {payment.receiptUrl ? (
+              <Row style={{ justifyContent: 'flex-end' }}>
+                <Button
+                  label="Reçu Stripe"
+                  variant="ghost"
+                  compact
+                  icon={<ExternalLink size={14} color={colors.accent} />}
+                  onPress={() => void Linking.openURL(payment.receiptUrl!)}
+                />
+              </Row>
+            ) : null}
           </Card>
         ))
       ) : (

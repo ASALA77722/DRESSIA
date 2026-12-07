@@ -11,6 +11,7 @@ import {
   garments,
   outfits,
   payments,
+  payouts,
   plans,
   referrals,
   shoppingSources,
@@ -34,6 +35,7 @@ import {
   unitTryOnCosts,
   usdCentsToEurCents,
 } from '../billing/economics';
+import { getStripeStatus, refundStripePayment } from '../billing/stripe';
 import { tryOnEntry } from '../tryon/providers/catalog';
 import { roundCostCents } from '../tryon/providers/pricing';
 import { DEFAULT_ROUTING, parseRouting, ROUTING_SETTING_KEY, SPEND_CAP_KEY, SPEND_LOCK_KEY } from '../tryon/routing';
@@ -534,10 +536,53 @@ export function registerAdminRoutes(app: FastifyInstance, ctx: AppContext, guard
     return { jobs: rows };
   });
 
+  app.get('/admin/stripe/status', { preHandler: requireAdmin }, async () => getStripeStatus(ctx));
+
   app.get('/admin/payments', { preHandler: requireAdmin }, async (req) => {
     const { limit } = pagination(req.query as Record<string, unknown>, 50, 200);
-    const rows = await ctx.db.select().from(payments).orderBy(desc(payments.createdAt)).limit(limit);
-    return { payments: rows.map((p) => ({ ...p, raw: undefined })) };
+    const rows = await ctx.db
+      .select({
+        payment: payments,
+        userEmail: users.email,
+      })
+      .from(payments)
+      .leftJoin(users, eq(payments.userId, users.id))
+      .orderBy(desc(payments.createdAt))
+      .limit(limit);
+    return {
+      payments: rows.map(({ payment, userEmail }) => ({
+        ...payment,
+        raw: undefined,
+        userEmail: userEmail ?? null,
+      })),
+    };
+  });
+
+  app.post('/admin/payments/:id/refund', { preHandler: requireAdmin }, async (req) => {
+    const { userId: actorId } = authOf(req);
+    const { id } = parse(z.object({ id: z.uuid() }), req.params);
+    const body = parse(
+      z.object({
+        amountCents: z.number().int().positive().optional(),
+        reason: z.enum(['duplicate', 'fraudulent', 'requested_by_customer']).optional(),
+      }),
+      req.body ?? {}
+    );
+    return refundStripePayment(ctx, actorId, id, body);
+  });
+
+  app.get('/admin/payouts', { preHandler: requireAdmin }, async (req) => {
+    const { limit } = pagination(req.query as Record<string, unknown>, 50, 200);
+    const rows = await ctx.db.select().from(payouts).orderBy(desc(payouts.createdAt)).limit(limit);
+    const summary = { paidEurCents: 0, inTransitEurCents: 0, pendingEurCents: 0, failedEurCents: 0 };
+    for (const p of rows) {
+      if (p.currency !== 'EUR') continue;
+      if (p.status === 'paid') summary.paidEurCents += p.amountCents;
+      else if (p.status === 'in_transit') summary.inTransitEurCents += p.amountCents;
+      else if (p.status === 'pending') summary.pendingEurCents += p.amountCents;
+      else if (p.status === 'failed') summary.failedEurCents += p.amountCents;
+    }
+    return { payouts: rows, summary };
   });
 
   app.get('/admin/credits', { preHandler: requireAdmin }, async (req) => {
@@ -583,6 +628,7 @@ export function registerAdminRoutes(app: FastifyInstance, ctx: AppContext, guard
       tryonAgg,
       aiByKindProvider,
       paymentRows,
+      payoutRows,
       planRows,
       referralStats,
     ] = await Promise.all([
@@ -629,10 +675,21 @@ export function registerAdminRoutes(app: FastifyInstance, ctx: AppContext, guard
         .select({
           provider: payments.provider,
           amountCents: payments.amountCents,
+          stripeFeeCents: payments.stripeFeeCents,
+          vatCents: payments.vatCents,
+          refundedCents: payments.refundedCents,
           currency: payments.currency,
           status: payments.status,
         })
         .from(payments),
+      ctx.db
+        .select({
+          amountCents: payouts.amountCents,
+          currency: payouts.currency,
+          status: payouts.status,
+        })
+        .from(payouts)
+        .catch(() => []),
       ctx.db.select().from(plans).orderBy(plans.sortOrder),
       ctx.db
         .select({
@@ -664,22 +721,29 @@ export function registerAdminRoutes(app: FastifyInstance, ctx: AppContext, guard
 
     let grossEurCents = 0;
     let refundedEurCents = 0;
+    let failedCount = 0;
+    let vatEurCents = 0;
     const webStripe = { count: 0, grossEurCents: 0, feesEurCents: 0 };
     const iosAppStore = { count: 0, grossEurCents: 0, feesEurCents: 0 };
     const otherChannel = { count: 0, grossEurCents: 0, feesEurCents: 0 };
 
     for (const p of paymentRows) {
       if (p.currency !== 'EUR') continue;
+      if (p.status === 'failed') {
+        failedCount += 1;
+        continue;
+      }
       if (p.status === 'refunded') {
-        refundedEurCents += p.amountCents;
+        refundedEurCents += p.refundedCents > 0 ? p.refundedCents : p.amountCents;
         continue;
       }
       if (p.status !== 'succeeded') continue;
       grossEurCents += p.amountCents;
+      vatEurCents += p.vatCents ?? splitVat(p.amountCents, vatRate).vatCents;
       if (p.provider === 'stripe') {
         webStripe.count += 1;
         webStripe.grossEurCents += p.amountCents;
-        webStripe.feesEurCents += stripeFeeCents(p.amountCents);
+        webStripe.feesEurCents += p.stripeFeeCents ?? stripeFeeCents(p.amountCents);
       } else if (p.provider.includes('app_store') || p.provider.startsWith('revenuecat')) {
         iosAppStore.count += 1;
         iosAppStore.grossEurCents += p.amountCents;
@@ -690,10 +754,20 @@ export function registerAdminRoutes(app: FastifyInstance, ctx: AppContext, guard
       }
     }
 
-    const { exVatCents: netExVatEurCents, vatCents: vatEurCents } = splitVat(grossEurCents, vatRate);
+    const netExVatEurCents = grossEurCents - vatEurCents;
     const paymentFeesEurCents = webStripe.feesEurCents + iosAppStore.feesEurCents + otherChannel.feesEurCents;
     const totalVariableCostsEurCents = roundMetric(allAiEurCents + estimatedStorageEurCents);
     const contributionMarginEurCents = roundMetric(netExVatEurCents - paymentFeesEurCents - totalVariableCostsEurCents);
+
+    const bankPayouts = { paidEurCents: 0, inTransitEurCents: 0, pendingEurCents: 0, failedEurCents: 0, count: 0 };
+    for (const po of payoutRows) {
+      if (po.currency !== 'EUR') continue;
+      bankPayouts.count += 1;
+      if (po.status === 'paid') bankPayouts.paidEurCents += po.amountCents;
+      else if (po.status === 'in_transit') bankPayouts.inTransitEurCents += po.amountCents;
+      else if (po.status === 'pending') bankPayouts.pendingEurCents += po.amountCents;
+      else if (po.status === 'failed') bankPayouts.failedEurCents += po.amountCents;
+    }
 
     const allPacks = planRows.filter((p) => p.kind === 'pack' && p.credits > 0);
     const basePricePerCredit = allPacks.length ? Math.max(...allPacks.map((p) => p.priceCents / p.credits)) : 0;
@@ -737,10 +811,22 @@ export function registerAdminRoutes(app: FastifyInstance, ctx: AppContext, guard
       revenue: {
         grossEurCents,
         refundedEurCents,
+        failedCount,
         vatEurCents,
         netExVatEurCents,
         paymentFeesEurCents,
         byChannel: { webStripe, iosAppStore, other: otherChannel },
+      },
+      accounting: {
+        paidByCustomersEurCents: grossEurCents,
+        stripeFeesEurCents: webStripe.feesEurCents,
+        paymentFeesTotalEurCents: paymentFeesEurCents,
+        vatEurCents,
+        aiServicesEurCents: allAiEurCents,
+        storageVariableEurCents: estimatedStorageEurCents,
+        remainingAmountEurCents: contributionMarginEurCents,
+        refundedEurCents,
+        bankPayouts,
       },
       profitability: {
         contributionMarginEurCents,

@@ -1,6 +1,7 @@
 import { render, screen } from '@testing-library/react-native';
 import { Dimensions } from 'react-native';
 import { Badge, Button, Card, FadeInBlock, Input, PageHeader, Row, Screen, SegmentedControl, StatTile } from '../components/ui';
+import { TryOnExampleShowcase } from '../components/TryOnExampleShowcase';
 import { ThemeProvider } from '../theme/ThemeProvider';
 import { ACCENTS, buildPalette } from '../theme/tokens';
 
@@ -31,6 +32,7 @@ describe('responsive multi-écrans, accessibilité et thème luxe', () => {
           />
           <FadeInBlock delay={40}>
             <Card variant="accent">
+              <TryOnExampleShowcase />
               <Button label="Vos 3 essais offerts sont utilisés · Voir les packs" onPress={() => undefined} />
             </Card>
           </FadeInBlock>

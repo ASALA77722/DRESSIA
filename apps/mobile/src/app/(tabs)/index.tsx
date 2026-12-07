@@ -5,6 +5,7 @@ import { apiRequest, errorMessage } from '@/api/client';
 import { useApiQuery } from '@/api/hooks';
 import type { HomeData, Outfit, Proposal } from '@/api/types';
 import { GarmentCard, ProposalCard, RemoteImage, SimulatedBadge } from '@/components/garment';
+import { TryOnExampleShowcase } from '@/components/TryOnExampleShowcase';
 import { useToast } from '@/components/toast';
 import { Badge, Banner, Button, Card, EmptyState, Eyebrow, FadeInBlock, LinkButton, Loading, PageHeader, Row, Screen, SectionTitle, Txt } from '@/components/ui';
 import { useAuth } from '@/store/auth';
@@ -77,6 +78,7 @@ export default function HomeScreen() {
           <Txt variant="body" color={colors.textMuted}>
             Essayez gratuitement avec vos 3 essayages offerts, découvrez le rendu DRESSIA sur vos tenues, puis achetez uniquement les crédits dont vous avez besoin.
           </Txt>
+          <TryOnExampleShowcase />
           {freeExhaustedNoCredits ? (
             <Button
               label="Vos 3 essais offerts sont utilisés · Voir les packs (dès 1,99 €)"
