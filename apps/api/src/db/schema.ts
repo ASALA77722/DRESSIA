@@ -388,8 +388,20 @@ export const payments = pgTable(
     externalId: text('external_id').notNull(),
     planId: text('plan_id').references(() => plans.id),
     amountCents: integer('amount_cents').notNull(),
+    stripeFeeCents: integer('stripe_fee_cents'),
+    vatCents: integer('vat_cents'),
+    netCents: integer('net_cents'),
+    refundedCents: integer('refunded_cents').notNull().default(0),
     currency: text('currency').notNull(),
     status: text('status').$type<'pending' | 'succeeded' | 'failed' | 'refunded'>().notNull(),
+    paymentIntentId: text('payment_intent_id'),
+    chargeId: text('charge_id'),
+    paymentMethodType: text('payment_method_type'),
+    receiptUrl: text('receipt_url'),
+    failureCode: text('failure_code'),
+    failureMessage: text('failure_message'),
+    refundedAt: timestamp('refunded_at', { withTimezone: true }),
+    livemode: boolean('livemode').notNull().default(false),
     idempotencyKey: text('idempotency_key').notNull(),
     raw: jsonb('raw'),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
@@ -399,7 +411,36 @@ export const payments = pgTable(
     uniqueIndex('payments_idem_idx').on(t.idempotencyKey),
     uniqueIndex('payments_provider_ext_idx').on(t.provider, t.externalId),
     index('payments_user_idx').on(t.userId),
+    index('payments_pi_idx').on(t.paymentIntentId),
   ]
+);
+
+export const stripeWebhookEvents = pgTable('stripe_webhook_events', {
+  eventId: text('event_id').primaryKey(),
+  type: text('type').notNull(),
+  livemode: boolean('livemode').notNull().default(false),
+  processedAt: timestamp('processed_at', { withTimezone: true }).defaultNow().notNull(),
+});
+
+export const payouts = pgTable(
+  'payouts',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    provider: text('provider').notNull().default('stripe'),
+    externalId: text('external_id').notNull(),
+    amountCents: integer('amount_cents').notNull(),
+    currency: text('currency').notNull().default('EUR'),
+    status: text('status').$type<'pending' | 'in_transit' | 'paid' | 'failed' | 'canceled'>().notNull(),
+    arrivalDate: timestamp('arrival_date', { withTimezone: true }),
+    method: text('method'),
+    destinationSummary: text('destination_summary'),
+    failureCode: text('failure_code'),
+    failureMessage: text('failure_message'),
+    livemode: boolean('livemode').notNull().default(false),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [uniqueIndex('payouts_provider_ext_idx').on(t.provider, t.externalId), index('payouts_arrival_idx').on(t.arrivalDate)]
 );
 
 export const subscriptions = pgTable(

@@ -48,12 +48,30 @@ interface ProfitabilityReport {
   revenue: {
     grossEurCents: number;
     refundedEurCents: number;
+    failedCount?: number;
     vatEurCents: number;
     netExVatEurCents: number;
     paymentFeesEurCents: number;
     byChannel: {
       webStripe: { count: number; grossEurCents: number; feesEurCents: number };
       iosAppStore: { count: number; grossEurCents: number; feesEurCents: number };
+    };
+  };
+  accounting?: {
+    paidByCustomersEurCents: number;
+    stripeFeesEurCents: number;
+    paymentFeesTotalEurCents: number;
+    vatEurCents: number;
+    aiServicesEurCents: number;
+    storageVariableEurCents: number;
+    remainingAmountEurCents: number;
+    refundedEurCents: number;
+    bankPayouts: {
+      paidEurCents: number;
+      inTransitEurCents: number;
+      pendingEurCents: number;
+      failedEurCents: number;
+      count: number;
     };
   };
   profitability: {
@@ -189,12 +207,48 @@ interface LogRow {
 
 interface AdminPayment {
   id: string;
+  userEmail?: string | null;
   provider: string;
+  externalId?: string;
   planId: string | null;
+  amountCents: number;
+  stripeFeeCents?: number | null;
+  vatCents?: number | null;
+  netCents?: number | null;
+  refundedCents?: number;
+  currency: string;
+  status: string;
+  paymentIntentId?: string | null;
+  paymentMethodType?: string | null;
+  failureMessage?: string | null;
+  livemode?: boolean;
+  createdAt: string;
+}
+
+interface AdminPayout {
+  id: string;
+  provider: string;
+  externalId: string;
   amountCents: number;
   currency: string;
   status: string;
+  arrivalDate: string | null;
+  method: string | null;
+  failureMessage: string | null;
+  livemode: boolean;
   createdAt: string;
+}
+
+interface StripeStatusReport {
+  configured: boolean;
+  webhookConfigured: boolean;
+  mode: 'unconfigured' | 'test' | 'live';
+  livePaymentsEnabled: boolean;
+  checkoutReady: boolean;
+  keyFingerprint: string | null;
+  webhookUrl: string;
+  payoutScheduleNote: string;
+  legalActivationChecklist: Array<{ step: string; detail: string; done: boolean }>;
 }
 
 interface CreditEntry {
@@ -220,6 +274,7 @@ export default function AdminScreen() {
   const isAdmin = user?.role === 'admin';
   const metrics = useApiQuery<Metrics>(['admin', 'metrics'], '/admin/metrics', { enabled: isAdmin });
   const profitability = useApiQuery<ProfitabilityReport>(['admin', 'profitability'], '/admin/profitability', { enabled: isAdmin && tab === 'rentabilite' });
+  const stripeStatus = useApiQuery<StripeStatusReport>(['admin', 'stripe-status'], '/admin/stripe/status', { enabled: isAdmin && tab === 'rentabilite' });
   const revenue = useApiQuery<{ monthly: Array<{ month: string; currency: string; amountCents: number; count: number }> }>(['admin', 'revenue'], '/admin/revenue', { enabled: isAdmin && tab === 'synthese' });
   const errors = useApiQuery<{ errors: LogRow[] }>(['admin', 'errors'], '/admin/errors?limit=30', { enabled: isAdmin && tab === 'synthese' });
   const users = useApiQuery<{ users: AdminUser[] }>(['admin', 'users', search], `/admin/users${search.trim() ? `?q=${encodeURIComponent(search.trim())}` : ''}`, { enabled: isAdmin && tab === 'utilisateurs' });
@@ -237,6 +292,11 @@ export default function AdminScreen() {
   const jobs = useApiQuery<{ jobs: AdminJob[] }>(['admin', 'jobs'], '/admin/jobs?limit=30', { enabled: isAdmin && tab === 'activite' });
   const aiUsage = useApiQuery<{ usage: LogRow[] }>(['admin', 'ai-usage'], '/admin/ai-usage?limit=30', { enabled: isAdmin && tab === 'activite' });
   const payments = useApiQuery<{ payments: AdminPayment[] }>(['admin', 'payments'], '/admin/payments?limit=30', { enabled: isAdmin && tab === 'activite' });
+  const payoutsQuery = useApiQuery<{ payouts: AdminPayout[]; summary: { paidEurCents: number; inTransitEurCents: number; pendingEurCents: number; failedEurCents: number } }>(
+    ['admin', 'payouts'],
+    '/admin/payouts?limit=30',
+    { enabled: isAdmin && tab === 'activite' }
+  );
   const audit = useApiQuery<{ audit: LogRow[] }>(['admin', 'audit'], '/admin/audit?limit=30', { enabled: isAdmin && tab === 'activite' });
 
   async function run(action: () => Promise<unknown>, keys: string[], message: string) {
@@ -299,6 +359,21 @@ export default function AdminScreen() {
     const current = routing.data?.routing.fallbacks ?? [];
     const next = current.includes(provider) ? current.filter((p) => p !== provider) : [...current, provider].slice(0, 5);
     saveRouting(routing.data?.routing.multiGarment ?? null, next);
+  }
+
+  async function refundPayment(payment: AdminPayment) {
+    const confirmed = await confirmDialog(
+      'Rembourser ce paiement Stripe ?',
+      `Montant : ${formatPrice(payment.amountCents, payment.currency)}. Les crédits non consommés correspondants seront automatiquement retirés du compte client.`,
+      'Rembourser',
+      true
+    );
+    if (!confirmed) return;
+    void run(
+      () => apiRequest(`/admin/payments/${payment.id}/refund`, { method: 'POST', body: { reason: 'requested_by_customer' } }),
+      ['payments', 'profitability', 'metrics', 'revenue', 'audit'],
+      'Remboursement enregistré.'
+    );
   }
 
   if (!isAdmin) {
@@ -429,30 +504,90 @@ export default function AdminScreen() {
               <StatTile label="FASHN en EUR" value={formatPrice(Math.round(profitability.data.costs.fashnActualEurCents))} />
             </View>
 
-            <SectionTitle>Recettes, taxes & marge restante</SectionTitle>
-            <Card style={{ gap: 6 }}>
-              <Row style={{ justifyContent: 'space-between' }}>
-                <Txt variant="label">Recettes encaissées TTC</Txt>
-                <Txt variant="h2">{formatPrice(profitability.data.revenue.grossEurCents)}</Txt>
+            <SectionTitle>Comptabilité & Encaissement</SectionTitle>
+            <Card style={{ gap: 8 }}>
+              <Row style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
+                <Txt variant="label">Montant payé par les clients (TTC)</Txt>
+                <Txt variant="h2">{formatPrice(profitability.data.accounting?.paidByCustomersEurCents ?? profitability.data.revenue.grossEurCents)}</Txt>
               </Row>
-              <Txt variant="caption" color={colors.textMuted}>
-                Web Stripe : {profitability.data.revenue.byChannel.webStripe.count} paiement(s) · {formatPrice(profitability.data.revenue.byChannel.webStripe.grossEurCents)} (frais {formatPrice(profitability.data.revenue.byChannel.webStripe.feesEurCents)}){'\n'}
-                iOS App Store : {profitability.data.revenue.byChannel.iosAppStore.count} paiement(s) · {formatPrice(profitability.data.revenue.byChannel.iosAppStore.grossEurCents)} (frais {formatPrice(profitability.data.revenue.byChannel.iosAppStore.feesEurCents)})
-              </Txt>
-              <Txt variant="caption" color={colors.textMuted}>
-                TVA estimée ({Math.round(profitability.data.assumptions.vatRate * 100)} %) : {formatPrice(profitability.data.revenue.vatEurCents)} · CA HT : {formatPrice(profitability.data.revenue.netExVatEurCents)}{'\n'}
-                FASHN réel : {formatPrice(Math.round(profitability.data.costs.fashnActualEurCents))} · Styliste IA : {formatPrice(Math.round(profitability.data.costs.stylistAiEurCents))} · Stockage variable estimé : {formatPrice(Math.round(profitability.data.costs.estimatedStorageEurCents))}
-              </Txt>
-              <Row style={{ justifyContent: 'space-between', paddingTop: 6 }}>
-                <Txt variant="title">Marge contributive restante</Txt>
-                <Txt variant="h2" color={profitability.data.profitability.contributionMarginEurCents >= 0 ? colors.success : colors.danger}>
-                  {formatPrice(Math.round(profitability.data.profitability.contributionMarginEurCents))}
+              <Row style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
+                <Txt variant="caption" color={colors.textMuted}>Frais Stripe (prélevés automatiquement)</Txt>
+                <Txt variant="label">{formatPrice(profitability.data.accounting?.stripeFeesEurCents ?? profitability.data.revenue.byChannel.webStripe.feesEurCents)}</Txt>
+              </Row>
+              <Row style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
+                <Txt variant="caption" color={colors.textMuted}>TVA applicable ({Math.round(profitability.data.assumptions.vatRate * 100)} %)</Txt>
+                <Txt variant="label">{formatPrice(profitability.data.accounting?.vatEurCents ?? profitability.data.revenue.vatEurCents)}</Txt>
+              </Row>
+              <Row style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
+                <Txt variant="caption" color={colors.textMuted}>Coût des services IA (FASHN + Styliste)</Txt>
+                <Txt variant="label">{formatPrice(Math.round(profitability.data.accounting?.aiServicesEurCents ?? profitability.data.costs.allAiEurCents))}</Txt>
+              </Row>
+              <Row style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
+                <Txt variant="caption" color={colors.textMuted}>Stockage variable estimé</Txt>
+                <Txt variant="label">{formatPrice(Math.round(profitability.data.accounting?.storageVariableEurCents ?? profitability.data.costs.estimatedStorageEurCents))}</Txt>
+              </Row>
+              <Row style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
+                <Txt variant="caption" color={colors.textMuted}>Remboursements</Txt>
+                <Txt variant="label" color={profitability.data.revenue.refundedEurCents > 0 ? colors.warning : colors.text}>
+                  {formatPrice(profitability.data.accounting?.refundedEurCents ?? profitability.data.revenue.refundedEurCents)}
                 </Txt>
               </Row>
+              <Row style={{ justifyContent: 'space-between', flexWrap: 'wrap', paddingTop: 4 }}>
+                <Txt variant="title">Montant restant (marge contributive)</Txt>
+                <Txt variant="h2" color={profitability.data.profitability.contributionMarginEurCents >= 0 ? colors.success : colors.danger}>
+                  {formatPrice(Math.round(profitability.data.accounting?.remainingAmountEurCents ?? profitability.data.profitability.contributionMarginEurCents))}
+                </Txt>
+              </Row>
+              {profitability.data.accounting?.bankPayouts ? (
+                <Txt variant="caption" color={colors.textMuted} style={{ paddingTop: 4 }}>
+                  Versements bancaires Stripe : {formatPrice(profitability.data.accounting.bankPayouts.paidEurCents)} versés · {formatPrice(profitability.data.accounting.bankPayouts.inTransitEurCents)} en transit · {formatPrice(profitability.data.accounting.bankPayouts.failedEurCents)} échoués ({profitability.data.accounting.bankPayouts.count} virement(s))
+                </Txt>
+              ) : null}
+              <Txt variant="caption" color={colors.textMuted}>
+                Web Stripe : {profitability.data.revenue.byChannel.webStripe.count} paiement(s) · {formatPrice(profitability.data.revenue.byChannel.webStripe.grossEurCents)}{'\n'}
+                iOS App Store : {profitability.data.revenue.byChannel.iosAppStore.count} paiement(s) · {formatPrice(profitability.data.revenue.byChannel.iosAppStore.grossEurCents)} (frais {formatPrice(profitability.data.revenue.byChannel.iosAppStore.feesEurCents)})
+              </Txt>
               <Txt variant="caption" color={colors.textMuted}>
                 Coût variable moyen / utilisateur : {(profitability.data.profitability.avgCostPerUserEurCents / 100).toFixed(3)} € · Revenu moyen / payant : {formatPrice(Math.round(profitability.data.profitability.avgRevenuePerPaidUserEurCents))}
               </Txt>
             </Card>
+
+            {stripeStatus.data ? (
+              <>
+                <SectionTitle>Stripe & Activation légale</SectionTitle>
+                <Card style={{ gap: 8 }}>
+                  <Row style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+                    <Txt variant="title">Encaissement Stripe</Txt>
+                    <Badge
+                      label={
+                        stripeStatus.data.mode === 'live'
+                          ? stripeStatus.data.livePaymentsEnabled
+                            ? 'Production active'
+                            : 'Clé live verrouillée'
+                          : stripeStatus.data.mode === 'test'
+                            ? 'Mode Test prêt'
+                            : 'Non configuré'
+                      }
+                      tone={stripeStatus.data.mode === 'test' ? 'accent' : stripeStatus.data.mode === 'live' && stripeStatus.data.livePaymentsEnabled ? 'success' : 'warning'}
+                    />
+                  </Row>
+                  <Txt variant="caption" color={colors.textMuted}>{stripeStatus.data.payoutScheduleNote}</Txt>
+                  <Txt variant="caption" color={colors.textMuted}>
+                    Webhook sécurisé : {stripeStatus.data.webhookUrl} ({stripeStatus.data.webhookConfigured ? 'secret configuré' : 'secret manquant'})
+                    {stripeStatus.data.keyFingerprint ? ` · clé ${stripeStatus.data.keyFingerprint}` : ''}
+                  </Txt>
+                  {stripeStatus.data.legalActivationChecklist.map((item) => (
+                    <View key={item.step} style={{ gap: 2, paddingTop: 4 }}>
+                      <Row style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: 6 }}>
+                        <Txt variant="label">{item.step}</Txt>
+                        <Badge label={item.done ? 'Prêt' : 'À finaliser'} tone={item.done ? 'success' : 'neutral'} />
+                      </Row>
+                      <Txt variant="caption" color={colors.textMuted}>{item.detail}</Txt>
+                    </View>
+                  ))}
+                </Card>
+              </>
+            ) : null}
 
             <SectionTitle>Rentabilité unitaire par pack (Standard 1 crédit)</SectionTitle>
             {profitability.data.packEconomics.map((p) => (
@@ -830,19 +965,57 @@ export default function AdminScreen() {
           <SectionTitle>Paiements</SectionTitle>
           {payments.data?.payments.length ? (
             payments.data.payments.map((payment) => (
-              <Card key={payment.id}>
-                <Row style={{ justifyContent: 'space-between' }}>
-                  <Txt variant="label">{payment.planId ?? '—'} · {payment.provider}</Txt>
+              <Card key={payment.id} style={{ gap: 6 }}>
+                <Row style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+                  <View style={{ flex: 1, minWidth: 160, gap: 2 }}>
+                    <Row gap={6} style={{ flexWrap: 'wrap' }}>
+                      <Txt variant="label">{payment.planId ?? '—'} · {payment.provider}</Txt>
+                      {payment.livemode === false ? <Badge label="Test" tone="neutral" /> : null}
+                    </Row>
+                    {payment.userEmail ? <Txt variant="caption" color={colors.textMuted}>{payment.userEmail}</Txt> : null}
+                  </View>
                   <Badge
                     label={`${formatPrice(payment.amountCents, payment.currency)} · ${payment.status}`}
-                    tone={payment.status === 'succeeded' ? 'success' : payment.status === 'failed' ? 'danger' : 'neutral'}
+                    tone={payment.status === 'succeeded' ? 'success' : payment.status === 'failed' ? 'danger' : payment.status === 'refunded' ? 'warning' : 'neutral'}
                   />
                 </Row>
-                <Txt variant="caption" color={colors.textMuted}>{formatDate(payment.createdAt)}</Txt>
+                <Txt variant="caption" color={colors.textMuted}>
+                  {formatDate(payment.createdAt)}
+                  {payment.stripeFeeCents != null ? ` · frais Stripe ${formatPrice(payment.stripeFeeCents, payment.currency)}` : ''}
+                  {payment.vatCents != null ? ` · TVA ${formatPrice(payment.vatCents, payment.currency)}` : ''}
+                  {payment.netCents != null ? ` · net ${formatPrice(payment.netCents, payment.currency)}` : ''}
+                </Txt>
+                {payment.failureMessage ? <Txt variant="caption" color={colors.danger}>{payment.failureMessage}</Txt> : null}
+                {payment.provider === 'stripe' && payment.status === 'succeeded' && payment.paymentIntentId ? (
+                  <Row style={{ justifyContent: 'flex-end' }}>
+                    <Button label="Rembourser" variant="outline" compact onPress={() => void refundPayment(payment)} />
+                  </Row>
+                ) : null}
               </Card>
             ))
           ) : (
             <Card><Txt variant="body" color={colors.textMuted}>Aucun paiement.</Txt></Card>
+          )}
+
+          <SectionTitle>Versements bancaires (Stripe)</SectionTitle>
+          {payoutsQuery.data?.payouts.length ? (
+            payoutsQuery.data.payouts.map((po) => (
+              <Card key={po.id} style={{ gap: 4 }}>
+                <Row style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+                  <Txt variant="label">{po.externalId} · {po.method ?? 'standard'}</Txt>
+                  <Badge
+                    label={`${formatPrice(po.amountCents, po.currency)} · ${po.status}`}
+                    tone={po.status === 'paid' ? 'success' : po.status === 'failed' ? 'danger' : 'accent'}
+                  />
+                </Row>
+                <Txt variant="caption" color={colors.textMuted}>
+                  Prévu le {formatDate(po.arrivalDate)} {po.livemode ? '· Production' : '· Mode Test'}
+                </Txt>
+                {po.failureMessage ? <Txt variant="caption" color={colors.danger}>{po.failureMessage}</Txt> : null}
+              </Card>
+            ))
+          ) : (
+            <Card><Txt variant="body" color={colors.textMuted}>Aucun versement bancaire Stripe enregistré.</Txt></Card>
           )}
 
           <SectionTitle>Journal d’audit</SectionTitle>
