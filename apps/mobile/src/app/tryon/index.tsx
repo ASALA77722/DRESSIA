@@ -1,12 +1,14 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { Camera, Check, Plus, Trash2, WandSparkles } from 'lucide-react-native';
+import { Camera, Check, Lock, Plus, Trash2, WandSparkles } from 'lucide-react-native';
 import { useEffect, useState } from 'react';
 import { Pressable, ScrollView, useWindowDimensions, View } from 'react-native';
 import { apiRequest, errorMessage } from '@/api/client';
 import { formatDate, useApiQuery } from '@/api/hooks';
 import type { Credits, Garment, PersonPhoto, TryOnJob, TryOnStatus } from '@/api/types';
 import { RemoteImage } from '@/components/garment';
+import { BODY_ANGLES, type BodyAngleKey, GuidedFullBodyCameraModal } from '@/components/GuidedFullBodyCameraModal';
+import { InteractiveBodyStudio } from '@/components/InteractiveBodyStudio';
 import { TryOnExampleShowcase } from '@/components/TryOnExampleShowcase';
 import { useToast } from '@/components/toast';
 import { Badge, Banner, Button, Card, Chip, EmptyState, Loading, PageHeader, Row, Screen, SectionTitle, Txt } from '@/components/ui';
@@ -14,7 +16,7 @@ import { useTheme } from '@/theme/ThemeProvider';
 import { RADIUS, SPACING } from '@/theme/tokens';
 import { confirmDialog } from '@/utils/dialog';
 import { JOB_STATUS_LABELS, launchBody, launchConfirmation } from '@/utils/tryon';
-import { pickImage, uploadImage } from '@/utils/picker';
+import { type PickedImage, pickImage, uploadImage } from '@/utils/picker';
 
 interface Quota {
   plan: 'free' | 'premium';
@@ -38,6 +40,8 @@ export default function TryOnScreen() {
   const [quality, setQuality] = useState<'standard' | 'hd'>('standard');
   const [launching, setLaunching] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [cameraModalOpen, setCameraModalOpen] = useState(false);
+  const [cameraAngle, setCameraAngle] = useState<BodyAngleKey>('front');
 
   const status = useApiQuery<TryOnStatus>(['tryon', 'status'], '/tryon/status');
   const photos = useApiQuery<{ photos: PersonPhoto[] }>(['tryon', 'photos'], '/tryon/photos');
@@ -64,6 +68,30 @@ export default function TryOnScreen() {
   const horizontalPad = width < 360 ? 28 : width >= 768 ? 48 : 36;
   const cols = width >= 560 ? 4 : 3;
   const tile = Math.floor((Math.min(width, 760) - horizontalPad - SPACING.sm * (cols - 1)) / cols);
+
+  async function uploadCapturedAsset(asset: PickedImage, angle: BodyAngleKey) {
+    try {
+      setUploading(true);
+      const angleMeta = BODY_ANGLES.find((a) => a.key === angle) ?? BODY_ANGLES[0]!;
+      const file = await uploadImage('person', asset);
+      const res = await apiRequest<{ photo: PersonPhoto }>('/tryon/photos', {
+        method: 'POST',
+        body: { fileId: file.id, label: angleMeta.label, isDefault: angle === 'front' || !personFileId },
+      });
+      setPersonFileId(res.photo.fileId);
+      void queryClient.invalidateQueries({ queryKey: ['tryon', 'photos'] });
+      toast.show(`Photo (${angleMeta.label}) enregistrée et chiffrée.`, 'success');
+    } catch (err) {
+      toast.show(errorMessage(err), 'error');
+    } finally {
+      setUploading(false);
+    }
+  }
+
+  function openGuidedCamera(angle: BodyAngleKey = 'front') {
+    setCameraAngle(angle);
+    setCameraModalOpen(true);
+  }
 
   async function addPhoto(source: 'library' | 'camera') {
     try {
@@ -174,13 +202,27 @@ export default function TryOnScreen() {
         </Card>
       )}
 
-      <SectionTitle>1. Votre photo</SectionTitle>
+      <SectionTitle>1. Votre photo (tête aux pieds)</SectionTitle>
       <Card style={{ gap: SPACING.sm }}>
         <TryOnExampleShowcase compact />
       </Card>
-      <Txt variant="body" color={colors.textMuted}>
-        Une photo de face, bien éclairée, sur fond simple. Elle reste privée : elle n’est jamais publiée.
-      </Txt>
+      <Card variant="accent" style={{ gap: SPACING.xs, padding: 12 }}>
+        <Row gap={SPACING.xs} style={{ alignItems: 'center' }}>
+          <Lock size={15} color={colors.accent} />
+          <Txt variant="label" color={colors.accent}>
+            Tout est chiffré de bout en bout
+          </Txt>
+        </Row>
+        <Txt variant="caption" color={colors.textMuted}>
+          Éloignez-vous d’environ 2 mètres de la caméra pour vous cadrer de la tête aux pieds. Vos photos restent strictement privées.
+        </Txt>
+        <Button
+          label="Me prendre en photo (tête aux pieds)"
+          compact
+          onPress={() => openGuidedCamera('front')}
+          icon={<Camera size={15} color={colors.onAccent} />}
+        />
+      </Card>
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: SPACING.sm }}>
         {(photos.data?.photos ?? []).map((photo) => {
           const active = personFileId === photo.fileId;
@@ -193,7 +235,7 @@ export default function TryOnScreen() {
                 />
               </Pressable>
               <Row style={{ justifyContent: 'space-between' }}>
-                <Txt variant="caption" color={active ? colors.accent : colors.textMuted}>{active ? 'Sélectionnée' : 'Choisir'}</Txt>
+                <Txt variant="caption" color={active ? colors.accent : colors.textMuted}>{photo.label ? photo.label : active ? 'Sélectionnée' : 'Choisir'}</Txt>
                 <Pressable accessibilityRole="button" accessibilityLabel="Supprimer la photo" onPress={() => void removePhoto(photo)}>
                   <Trash2 size={15} color={colors.danger} />
                 </Pressable>
@@ -212,14 +254,35 @@ export default function TryOnScreen() {
         </Pressable>
         <Pressable
           accessibilityRole="button"
-          onPress={() => void addPhoto('camera')}
+          onPress={() => openGuidedCamera('front')}
           disabled={uploading}
-          style={{ width: 122, height: 164, borderRadius: RADIUS.md, borderWidth: 1, borderStyle: 'dashed', borderColor: colors.border, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center', gap: 6 }}
+          style={{ width: 122, height: 164, borderRadius: RADIUS.md, borderWidth: 1, borderStyle: 'dashed', borderColor: colors.accentBorder, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center', gap: 6, paddingHorizontal: 8 }}
         >
           <Camera size={24} color={colors.accent} />
-          <Txt variant="caption" color={colors.textMuted}>Appareil photo</Txt>
+          <Txt variant="caption" color={colors.accent} style={{ textAlign: 'center' }}>Caméra guidée</Txt>
         </Pressable>
       </ScrollView>
+
+      <InteractiveBodyStudio
+        photos={photos.data?.photos ?? []}
+        selectedPersonFileId={personFileId}
+        garments={usableGarments}
+        selectedGarmentIds={selected}
+        onToggleGarment={toggleGarment}
+        onOpenGuidedCamera={openGuidedCamera}
+        onAddGarment={() => router.push('/wardrobe/add')}
+        onLaunchTryOn={() => void launch()}
+        launching={launching}
+        tryOnAvailable={available}
+      />
+
+      <GuidedFullBodyCameraModal
+        visible={cameraModalOpen}
+        initialAngle={cameraAngle}
+        onClose={() => setCameraModalOpen(false)}
+        onCaptured={uploadCapturedAsset}
+        onPickFromLibrary={() => addPhoto('library')}
+      />
 
       <SectionTitle>2. Vêtements à essayer</SectionTitle>
       {garments.isLoading ? (
