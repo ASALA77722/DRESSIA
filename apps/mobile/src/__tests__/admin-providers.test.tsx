@@ -149,30 +149,40 @@ describe('Configuration fournisseur FASHN (Admin & Try-On)', () => {
     await waitFor(() => expect(screen.getByText('Fournisseurs')).toBeTruthy());
     await fireEvent.press(screen.getByText('Fournisseurs'));
 
-    await waitFor(() => expect(screen.getByText('FASHN AI (v1.6 + Max)')).toBeTruthy());
+    await waitFor(() => expect(screen.getByText('FASHN Try-On Max (Le meilleur) + v1.6')).toBeTruthy());
     expect(screen.getByText('Configuration requise')).toBeTruthy();
 
     const input = screen.getByPlaceholderText('Coller la clé FASHN (ou définir FASHN_API_KEY sur Vercel)');
     await fireEvent.changeText(input, 'fashn_live_secret_key_1234');
-    await fireEvent.press(screen.getByRole('button', { name: 'Enregistrer et activer FASHN' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Installer FASHN Max (Le meilleur)' }));
 
     await waitFor(() => {
-      expect(mockApiRequest).toHaveBeenCalledWith('/admin/providers/tryon/fashn', {
-        method: 'PUT',
-        body: { secret: 'fashn_live_secret_key_1234', isEnabled: true, isDefault: true },
-      });
       expect(mockApiRequest).toHaveBeenCalledWith('/admin/providers/tryon/fashn-max', {
         method: 'PUT',
-        body: { secret: 'fashn_live_secret_key_1234', isEnabled: true },
+        body: {
+          secret: 'fashn_live_secret_key_1234',
+          isEnabled: true,
+          isDefault: true,
+          config: { model: 'tryon-max', generationMode: 'quality', resolution: '2k', outputFormat: 'jpeg' },
+        },
+      });
+      expect(mockApiRequest).toHaveBeenCalledWith('/admin/providers/tryon/fashn', {
+        method: 'PUT',
+        body: {
+          secret: 'fashn_live_secret_key_1234',
+          isEnabled: true,
+          config: { model: 'tryon-v1.6', mode: 'quality', moderationLevel: 'permissive', outputFormat: 'jpeg' },
+        },
       });
     });
   });
 
-  it('teste la clé FASHN sans coût quand une clé est déjà enregistrée', async () => {
-    (mockResponses['/admin/providers'] as { providers: Array<Record<string, unknown>> }).providers[0]!.hasSecret = true;
-    (mockResponses['/admin/providers'] as { providers: Array<Record<string, unknown>> }).providers[0]!.ready = true;
-    (mockResponses['/admin/providers'] as { providers: Array<Record<string, unknown>> }).providers[0]!.isEnabled = true;
-    (mockResponses['/admin/providers'] as { providers: Array<Record<string, unknown>> }).providers[0]!.secretFingerprint = 'sha256:abcd1234';
+  it('teste la clé FASHN sans coût et permet de changer de profil Max', async () => {
+    (mockResponses['/admin/providers'] as { providers: Array<Record<string, unknown>> }).providers[1]!.hasSecret = true;
+    (mockResponses['/admin/providers'] as { providers: Array<Record<string, unknown>> }).providers[1]!.ready = true;
+    (mockResponses['/admin/providers'] as { providers: Array<Record<string, unknown>> }).providers[1]!.isEnabled = true;
+    (mockResponses['/admin/providers'] as { providers: Array<Record<string, unknown>> }).providers[1]!.isDefault = true;
+    (mockResponses['/admin/providers'] as { providers: Array<Record<string, unknown>> }).providers[1]!.secretFingerprint = 'sha256:abcd1234';
     mockApiRequest.mockResolvedValue({ ok: true, status: 'verified', message: 'Clé API FASHN authentifiée auprès de FASHN AI (0 crédit consommé).' });
 
     await render(
@@ -187,10 +197,22 @@ describe('Configuration fournisseur FASHN (Admin & Try-On)', () => {
     await fireEvent.press(screen.getByRole('button', { name: 'Tester la clé FASHN (0 €)' }));
 
     await waitFor(() => {
-      expect(mockApiRequest).toHaveBeenCalledWith('/admin/providers/tryon/fashn/check', { method: 'POST' });
+      expect(mockApiRequest).toHaveBeenCalledWith('/admin/providers/tryon/fashn-max/check', { method: 'POST' });
     });
     await waitFor(() => {
       expect(screen.getAllByText('Clé API FASHN authentifiée auprès de FASHN AI (0 crédit consommé).').length).toBeGreaterThanOrEqual(1);
+    });
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Appliquer ce profil sur Max' }));
+    await waitFor(() => {
+      expect(mockApiRequest).toHaveBeenCalledWith('/admin/providers/tryon/fashn-max', {
+        method: 'PUT',
+        body: {
+          isDefault: true,
+          isEnabled: true,
+          config: { model: 'tryon-max', generationMode: 'quality', resolution: '2k', outputFormat: 'jpeg' },
+        },
+      });
     });
   });
 

@@ -15,6 +15,33 @@ import { makeUuid } from '@/utils/uuid';
 
 type Tab = 'synthese' | 'rentabilite' | 'utilisateurs' | 'fournisseurs' | 'offres' | 'activite';
 
+const FASHN_MAX_PRESETS = [
+  {
+    id: 'quality-2k',
+    label: 'Quality 2K (Le meilleur · 4 crédits)',
+    generationMode: 'quality',
+    resolution: '2k',
+  },
+  {
+    id: 'balanced-2k',
+    label: 'Balanced 2K (3 crédits)',
+    generationMode: 'balanced',
+    resolution: '2k',
+  },
+  {
+    id: 'balanced-1k',
+    label: 'Balanced 1K (2 crédits)',
+    generationMode: 'balanced',
+    resolution: '1k',
+  },
+  {
+    id: 'fast-1k',
+    label: 'Fast 1K (1 crédit)',
+    generationMode: 'fast',
+    resolution: '1k',
+  },
+] as const;
+
 interface ProfitabilityReport {
   generatedAt: string;
   assumptions: { usdToEur: number; vatRate: number; appleIapFeeRate: number; storageCostPerTryonEurCents: number };
@@ -132,6 +159,7 @@ interface ProviderSummary {
   localOnly: boolean;
   hasSecret: boolean;
   secretFingerprint: string | null;
+  config?: Record<string, unknown>;
   model: string | null;
   modelAllowed: boolean;
   modelWarning: string | null;
@@ -271,6 +299,7 @@ export default function AdminScreen() {
   const [grant, setGrant] = useState<Record<string, string>>({});
   const [capInput, setCapInput] = useState('');
   const [fashnQuickKey, setFashnQuickKey] = useState('');
+  const [maxPreset, setMaxPreset] = useState<(typeof FASHN_MAX_PRESETS)[number]['id']>('quality-2k');
   const [providerSecrets, setProviderSecrets] = useState<Record<string, string>>({});
   const [providerChecks, setProviderChecks] = useState<Record<string, { ok: boolean; message: string }>>({});
   const [checkingProvider, setCheckingProvider] = useState<string | null>(null);
@@ -387,24 +416,68 @@ export default function AdminScreen() {
       toast.show('Collez votre clé API FASHN (depuis app.fashn.ai/api).', 'error');
       return;
     }
+    const preset = FASHN_MAX_PRESETS.find((p) => p.id === maxPreset) ?? FASHN_MAX_PRESETS[0];
     try {
-      await apiRequest('/admin/providers/tryon/fashn', {
-        method: 'PUT',
-        body: { secret: trimmed, isEnabled: true, isDefault: true },
-      });
       await apiRequest('/admin/providers/tryon/fashn-max', {
         method: 'PUT',
-        body: { secret: trimmed, isEnabled: true },
+        body: {
+          secret: trimmed,
+          isEnabled: true,
+          isDefault: true,
+          config: {
+            model: 'tryon-max',
+            generationMode: preset.generationMode,
+            resolution: preset.resolution,
+            outputFormat: 'jpeg',
+          },
+        },
+      });
+      await apiRequest('/admin/providers/tryon/fashn', {
+        method: 'PUT',
+        body: {
+          secret: trimmed,
+          isEnabled: true,
+          config: {
+            model: 'tryon-v1.6',
+            mode: 'quality',
+            moderationLevel: 'permissive',
+            outputFormat: 'jpeg',
+          },
+        },
       });
       setFashnQuickKey('');
       void queryClient.invalidateQueries({ queryKey: ['admin', 'providers'] });
       void queryClient.invalidateQueries({ queryKey: ['admin', 'metrics'] });
       void queryClient.invalidateQueries({ queryKey: ['admin', 'tryon-routing'] });
       void queryClient.invalidateQueries({ queryKey: ['tryon', 'status'] });
-      toast.show('Clé FASHN chiffrée et enregistrée : v1.6 (défaut) et Max (HD/chaussures) activés.', 'success');
+      toast.show(`FASHN Try-On Max (${preset.label}) activé par défaut + v1.6 Quality pour les essais gratuits.`, 'success');
     } catch (err) {
       toast.show(errorMessage(err), 'error');
     }
+  }
+
+  async function applyFashnMaxPreset(presetId: (typeof FASHN_MAX_PRESETS)[number]['id']) {
+    const preset = FASHN_MAX_PRESETS.find((p) => p.id === presetId) ?? FASHN_MAX_PRESETS[0];
+    setMaxPreset(preset.id);
+    await run(
+      () =>
+        apiRequest('/admin/providers/tryon/fashn-max', {
+          method: 'PUT',
+          body: {
+            isDefault: true,
+            isEnabled: true,
+            config: {
+              model: 'tryon-max',
+              generationMode: preset.generationMode,
+              resolution: preset.resolution,
+              outputFormat: 'jpeg',
+            },
+          },
+        }),
+      ['providers', 'metrics', 'tryon-routing'],
+      `FASHN Try-On Max réglé sur ${preset.label}.`
+    );
+    void queryClient.invalidateQueries({ queryKey: ['tryon', 'status'] });
   }
 
   async function saveProviderSecret(kind: 'tryon' | 'llm', provider: string) {
@@ -817,27 +890,40 @@ export default function AdminScreen() {
             const fashnCheck = providerChecks['tryon:fashn'];
             return (
               <>
-                <SectionTitle>Fournisseur recommandé · N°1</SectionTitle>
+                <SectionTitle>Fournisseur recommandé · N°1 (Le meilleur)</SectionTitle>
                 <Card variant="accent" style={{ gap: SPACING.sm }}>
                   <Row style={{ justifyContent: 'space-between', flexWrap: 'wrap' }} gap={SPACING.xs}>
-                    <Txt variant="title">FASHN AI (v1.6 + Max)</Txt>
+                    <Txt variant="title">FASHN Try-On Max (Le meilleur) + v1.6</Txt>
                     <Badge
-                      label={allReady ? 'Prêt à générer' : 'Configuration requise'}
+                      label={allReady ? 'Max prêt à générer' : 'Configuration requise'}
                       tone={allReady ? 'success' : 'warning'}
                     />
                   </Row>
                   <Txt variant="caption" color={colors.textMuted}>
-                    N°1 du benchmark 2026 pour DRESSIA : meilleur réalisme sur tissus, dentelle et logos ; conservation fidèle du visage ; base64 éphémère (60 min) ; zéro entraînement ; échecs non facturés.
+                    FASHN Try-On Max (`tryon-max`) est le modèle le plus avancé du marché : réalisme maximal sur tissus complexes, dentelle, logos, conservation fidèle du visage, et prise en charge complète (vêtements, chaussures, chapeaux, écharpes, sacs et bijoux).
                   </Txt>
                   <Txt variant="caption" color={colors.textMuted}>
-                    Une seule clé FASHN active à la fois `tryon-v1.6` (vêtements, ~0,075 $/image, ~8 s) et `tryon-max` (mode HD, chaussures, chapeaux, écharpes et bijoux). Complément conseillé pour tenues multi-pièces en 1 appel : Google Gemini.
+                    Une seule clé FASHN active FASHN Try-On Max par défaut ET FASHN v1.6 Quality (1 crédit) pour les 3 essais gratuits.
                   </Txt>
+                  <View style={{ gap: 6 }}>
+                    <Txt variant="label">Profil qualité de FASHN Try-On Max</Txt>
+                    <Row gap={SPACING.xs} style={{ flexWrap: 'wrap' }}>
+                      {FASHN_MAX_PRESETS.map((preset) => (
+                        <Chip
+                          key={preset.id}
+                          label={preset.label}
+                          selected={maxPreset === preset.id}
+                          onPress={() => setMaxPreset(preset.id)}
+                        />
+                      ))}
+                    </Row>
+                  </View>
                   <View style={{ gap: 4 }}>
                     <Txt variant="caption" color={fashnKeyOk ? colors.success : colors.warning}>
-                      {fashnKeyOk ? '✓' : '○'} 1. Clé API FASHN enregistrée ({fashn?.secretFingerprint ?? 'en attente de clé'})
+                      {fashnKeyOk ? '✓' : '○'} 1. Clé API FASHN enregistrée ({fashnMax?.secretFingerprint ?? fashn?.secretFingerprint ?? 'en attente de clé'})
                     </Txt>
                     <Txt variant="caption" color={fashnEnabledOk ? colors.success : colors.warning}>
-                      {fashnEnabledOk ? '✓' : '○'} 2. FASHN v1.6 (Standard) et FASHN Max (HD & Accessoires) activés
+                      {fashnEnabledOk ? '✓' : '○'} 2. FASHN Try-On Max (défaut) et FASHN v1.6 Quality activés
                     </Txt>
                     <Txt variant="caption" color={lockOpened ? colors.success : colors.warning}>
                       {lockOpened ? '✓' : '○'} 3. Verrou de dépense levé pour autoriser les appels réels
@@ -853,16 +939,24 @@ export default function AdminScreen() {
                       autoCorrect={false}
                       style={{ flex: 1, minWidth: 220 }}
                     />
-                    <Button label="Enregistrer et activer FASHN" compact onPress={() => void activateFashnSuite()} />
+                    <Button label="Installer FASHN Max (Le meilleur)" compact onPress={() => void activateFashnSuite()} />
                   </Row>
                   <Row gap={SPACING.sm} style={{ flexWrap: 'wrap' }}>
                     {fashnKeyOk ? (
-                      <Button
-                        label={checkingProvider === 'tryon:fashn' ? 'Vérification…' : 'Tester la clé FASHN (0 €)'}
-                        variant="secondary"
-                        compact
-                        onPress={() => void checkProviderConnection('tryon', 'fashn')}
-                      />
+                      <>
+                        <Button
+                          label="Appliquer ce profil sur Max"
+                          variant="secondary"
+                          compact
+                          onPress={() => void applyFashnMaxPreset(maxPreset)}
+                        />
+                        <Button
+                          label={checkingProvider === 'tryon:fashn-max' ? 'Vérification…' : 'Tester la clé FASHN (0 €)'}
+                          variant="secondary"
+                          compact
+                          onPress={() => void checkProviderConnection('tryon', 'fashn-max')}
+                        />
+                      </>
                     ) : null}
                     <Button
                       label="Obtenir une clé sur app.fashn.ai"
@@ -871,9 +965,9 @@ export default function AdminScreen() {
                       onPress={() => void Linking.openURL('https://app.fashn.ai/api')}
                     />
                   </Row>
-                  {fashnCheck ? (
-                    <Txt variant="caption" color={fashnCheck.ok ? colors.success : colors.danger}>
-                      {fashnCheck.message}
+                  {providerChecks['tryon:fashn-max'] ?? fashnCheck ? (
+                    <Txt variant="caption" color={(providerChecks['tryon:fashn-max'] ?? fashnCheck)!.ok ? colors.success : colors.danger}>
+                      {(providerChecks['tryon:fashn-max'] ?? fashnCheck)!.message}
                     </Txt>
                   ) : null}
                 </Card>
@@ -997,6 +1091,22 @@ export default function AdminScreen() {
                   {p.secretFingerprint ? <Txt variant="caption" color={colors.textMuted}>Clé chargée : {p.secretFingerprint} (empreinte non réversible)</Txt> : null}
                   {p.dataRetention ? <Txt variant="caption" color={colors.textMuted}>Conservation : {p.dataRetention}</Txt> : null}
                   {p.notes ? <Txt variant="caption" color={colors.textMuted}>{p.notes}</Txt> : null}
+                  {p.kind === 'tryon' && p.provider === 'fashn-max' ? (
+                    <Row gap={SPACING.xs} style={{ flexWrap: 'wrap', marginTop: 4 }}>
+                      {FASHN_MAX_PRESETS.map((preset) => {
+                        const activePreset =
+                          p.config?.generationMode === preset.generationMode && p.config?.resolution === preset.resolution;
+                        return (
+                          <Chip
+                            key={preset.id}
+                            label={preset.label}
+                            selected={activePreset}
+                            onPress={() => void applyFashnMaxPreset(preset.id)}
+                          />
+                        );
+                      })}
+                    </Row>
+                  ) : null}
                   {!retired && !p.localOnly ? (
                     <View style={{ gap: SPACING.xs, marginTop: 4 }}>
                       <Row gap={SPACING.xs} style={{ flexWrap: 'wrap', alignItems: 'center' }}>

@@ -381,7 +381,11 @@ export default function TryOnScreen() {
         {hdProvider ? (
           <Row gap={SPACING.sm} style={{ flexWrap: 'wrap' }}>
             <Chip label="Standard · 1 crédit" selected={quality === 'standard'} onPress={() => setQuality('standard')} />
-            <Chip label={`Haute Qualité HD · ${hdProvider.creditsPerGeneration ?? 2} crédits`} selected={quality === 'hd'} onPress={() => setQuality('hd')} />
+            <Chip
+              label={`FASHN Max (Le meilleur) · ${hdProvider.creditsPerGeneration ?? 2} crédit${(hdProvider.creditsPerGeneration ?? 2) > 1 ? 's' : ''}`}
+              selected={quality === 'hd'}
+              onPress={() => setQuality('hd')}
+            />
           </Row>
         ) : null}
         {quality === 'hd' ? (
