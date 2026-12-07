@@ -10,6 +10,8 @@ import { signAccessToken } from '../../lib/jwt';
 import { validatePassword } from '../../lib/password';
 import { parse } from '../../lib/validation';
 import { authOf, type createAuthGuards } from '../../plugins/auth';
+import { claimReferralCode, ensureUserReferralCode } from '../billing/referrals';
+import { claimFreeTrialEligibility, isUserFreeTrialEligible } from '../billing/trial-guard';
 
 const SESSION_TTL_SECONDS = 30 * 24 * 3600;
 const RESET_TTL_MS = 30 * 60 * 1000;
@@ -22,6 +24,8 @@ const registerSchema = z.object({
   acceptTerms: z.literal(true, { error: 'Vous devez accepter les conditions et la politique de confidentialité.' }),
   /** Code d'invitation à usage unique (obligatoire pour s'inscrire sur le lien public). */
   invitationCode: z.string().trim().min(1, 'Un code d’invitation est requis.'),
+  /** Code de parrainage facultatif (récompenses limitées après le 1er achat du filleul). */
+  referralCode: z.string().trim().max(32).optional(),
 });
 
 const loginSchema = z.object({
@@ -81,12 +85,16 @@ export async function accountSummary(ctx: AppContext, userId: string) {
   const [user] = await ctx.db.select().from(users).where(eq(users.id, userId));
   if (!user) throw notFound('USER_NOT_FOUND', 'Compte introuvable.');
   const [prefs] = await ctx.db.select().from(userPreferences).where(eq(userPreferences.userId, userId));
-  const credits = await ctx.ledger.balance(userId);
-  const flags = await ctx.settings.allFlags();
+  const [credits, flags, freeTrialEligible] = await Promise.all([
+    ctx.ledger.balance(userId),
+    ctx.settings.allFlags(),
+    isUserFreeTrialEligible(ctx.db, userId),
+  ]);
   return {
     user: publicUser(user),
     preferences: prefs ?? null,
     credits,
+    freeTrialEligible,
     flags: Object.fromEntries(flags.map((f) => [f.key, f.enabled])),
     termsVersion: ctx.config.termsVersion,
     privacyVersion: ctx.config.privacyVersion,
@@ -164,8 +172,29 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: AppContext, guards
         { userId: user!.id, type: 'privacy', granted: true, version: ctx.config.privacyVersion, ip: req.ip },
       ]);
 
+      const maxPerIp = await ctx.settings.getNumber('free_trial_max_per_ip_24h', 3);
+      const trialResult = await claimFreeTrialEligibility(ctx.db, {
+        userId: user!.id,
+        email,
+        ip: req.ip,
+        maxPerIp24h: maxPerIp,
+        skipIpLimit: ctx.config.env === 'test',
+      }).catch(() => ({ eligible: true, reason: 'eligible' as const }));
+
+      await ensureUserReferralCode(ctx, user!.id).catch(() => undefined);
+      if (body.referralCode && body.referralCode.trim()) {
+        await claimReferralCode(ctx, user!.id, body.referralCode.trim()).catch(() => undefined);
+      }
+
       const session = await createSession(ctx, user!.id, user!.role, req);
-      await ctx.audit({ actorUserId: user!.id, action: 'auth.register', targetType: 'user', targetId: user!.id, ip: req.ip });
+      await ctx.audit({
+        actorUserId: user!.id,
+        action: 'auth.register',
+        targetType: 'user',
+        targetId: user!.id,
+        metadata: { freeTrialEligible: trialResult.eligible, freeTrialReason: trialResult.reason },
+        ip: req.ip,
+      });
       return reply.code(201).send({ token: session.token, expiresAt: session.expiresAt, ...(await accountSummary(ctx, user!.id)) });
     }
   );

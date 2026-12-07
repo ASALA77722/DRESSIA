@@ -51,8 +51,9 @@ export default function HomeScreen() {
 
   const quotaText =
     data.quota.remaining > 0
-      ? `${data.quota.remaining} essai${data.quota.remaining > 1 ? 's' : ''} inclus ce mois-ci`
+      ? `${data.quota.remaining} essai${data.quota.remaining > 1 ? 's' : ''} gratuit${data.quota.remaining > 1 ? 's' : ''}`
       : `${data.credits.available} crédit${data.credits.available > 1 ? 's' : ''} disponible${data.credits.available > 1 ? 's' : ''}`;
+  const freeExhaustedNoCredits = data.quota.remaining === 0 && data.credits.available === 0;
 
   return (
     <Screen refreshControl={<RefreshControl refreshing={isRefetching} onRefresh={() => void refetch()} tintColor={colors.accent} />}>
@@ -73,8 +74,15 @@ export default function HomeScreen() {
           </View>
         </Row>
         <Txt variant="body" color={colors.textMuted}>
-          Choisissez une photo de vous et un ou plusieurs vêtements de votre dressing : l’IA génère un essayage réaliste.
+          Essayez gratuitement avec vos 3 essayages offerts, découvrez le rendu DRESSIA sur vos tenues, puis achetez uniquement les crédits dont vous avez besoin.
         </Txt>
+        {freeExhaustedNoCredits ? (
+          <Button
+            label="Vos 3 essais offerts sont utilisés · Voir les packs (dès 1,99 €)"
+            onPress={() => router.push('/profile/credits')}
+            variant="secondary"
+          />
+        ) : null}
         {data.quickActions.tryon.available ? (
           <Button
             label="Essayer un vêtement"

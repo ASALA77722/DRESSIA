@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { ScrollView, View } from 'react-native';
 import { apiRequest, errorMessage } from '@/api/client';
 import { formatDate, formatPrice, useApiQuery } from '@/api/hooks';
-import type { Plan } from '@/api/types';
+import type { PackEconomics, Plan } from '@/api/types';
 import { useToast } from '@/components/toast';
 import { Badge, Banner, Button, Card, Chip, EmptyState, Input, Loading, PageHeader, Row, Screen, SectionTitle, StatTile, Txt } from '@/components/ui';
 import { useAuth } from '@/store/auth';
@@ -13,7 +13,59 @@ import { SPACING } from '@/theme/tokens';
 import { confirmDialog } from '@/utils/dialog';
 import { makeUuid } from '@/utils/uuid';
 
-type Tab = 'synthese' | 'utilisateurs' | 'fournisseurs' | 'offres' | 'activite';
+type Tab = 'synthese' | 'rentabilite' | 'utilisateurs' | 'fournisseurs' | 'offres' | 'activite';
+
+interface ProfitabilityReport {
+  generatedAt: string;
+  assumptions: { usdToEur: number; vatRate: number; appleIapFeeRate: number; storageCostPerTryonEurCents: number };
+  users: {
+    total: number;
+    freeUsers: number;
+    paidUsers: number;
+    conversionRatePct: number;
+    freeTrialEligibleCount: number;
+    blockedAbuseAttempts: number;
+  };
+  referrals: { pending: number; rewarded: number };
+  tryons: {
+    totalSucceeded: number;
+    freeTryons: number;
+    paidTryons: number;
+    standardTryons: number;
+    hdTryons: number;
+    failedJobs: number;
+  };
+  costs: {
+    fashnActualUsdCents: number;
+    fashnActualEurCents: number;
+    fashnUncertainUsdCents: number;
+    freeTrialsFashnEurCents: number;
+    stylistAiEurCents: number;
+    allAiEurCents: number;
+    estimatedStorageEurCents: number;
+    totalVariableCostsEurCents: number;
+  };
+  revenue: {
+    grossEurCents: number;
+    refundedEurCents: number;
+    vatEurCents: number;
+    netExVatEurCents: number;
+    paymentFeesEurCents: number;
+    byChannel: {
+      webStripe: { count: number; grossEurCents: number; feesEurCents: number };
+      iosAppStore: { count: number; grossEurCents: number; feesEurCents: number };
+    };
+  };
+  profitability: {
+    contributionMarginEurCents: number;
+    avgCostPerUserEurCents: number;
+    avgFashnCostPerUserEurCents: number;
+    avgRevenuePerUserEurCents: number;
+    avgRevenuePerPaidUserEurCents: number;
+    disclaimer: string;
+  };
+  packEconomics: PackEconomics[];
+}
 
 interface Metrics {
   generatedAt: string;
@@ -166,6 +218,7 @@ export default function AdminScreen() {
 
   const isAdmin = user?.role === 'admin';
   const metrics = useApiQuery<Metrics>(['admin', 'metrics'], '/admin/metrics', { enabled: isAdmin });
+  const profitability = useApiQuery<ProfitabilityReport>(['admin', 'profitability'], '/admin/profitability', { enabled: isAdmin && tab === 'rentabilite' });
   const revenue = useApiQuery<{ monthly: Array<{ month: string; currency: string; amountCents: number; count: number }> }>(['admin', 'revenue'], '/admin/revenue', { enabled: isAdmin && tab === 'synthese' });
   const errors = useApiQuery<{ errors: LogRow[] }>(['admin', 'errors'], '/admin/errors?limit=30', { enabled: isAdmin && tab === 'synthese' });
   const users = useApiQuery<{ users: AdminUser[] }>(['admin', 'users', search], `/admin/users${search.trim() ? `?q=${encodeURIComponent(search.trim())}` : ''}`, { enabled: isAdmin && tab === 'utilisateurs' });
@@ -260,10 +313,10 @@ export default function AdminScreen() {
       <PageHeader eyebrow="CONSOLE OPÉRATIONS" title="Administration" />
 
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: SPACING.sm }}>
-        {(['synthese', 'utilisateurs', 'fournisseurs', 'offres', 'activite'] as const).map((t) => (
+        {(['synthese', 'rentabilite', 'utilisateurs', 'fournisseurs', 'offres', 'activite'] as const).map((t) => (
           <Chip
             key={t}
-            label={{ synthese: 'Synthèse', utilisateurs: 'Utilisateurs', fournisseurs: 'Fournisseurs', offres: 'Offres', activite: 'Activité' }[t]}
+            label={{ synthese: 'Synthèse', rentabilite: 'Rentabilité', utilisateurs: 'Utilisateurs', fournisseurs: 'Fournisseurs', offres: 'Offres', activite: 'Activité' }[t]}
             selected={tab === t}
             onPress={() => setTab(t)}
           />
@@ -343,6 +396,77 @@ export default function AdminScreen() {
               <Card><Txt variant="body" color={colors.textMuted}>Aucune erreur enregistrée.</Txt></Card>
             )}
             <Txt variant="caption" color={colors.textMuted}>Mis à jour le {formatDate(metrics.data.generatedAt)}</Txt>
+          </>
+        )
+      ) : null}
+
+      {tab === 'rentabilite' ? (
+        profitability.isLoading ? (
+          <Loading />
+        ) : profitability.error || !profitability.data ? (
+          <Banner tone="error" title="Rentabilité indisponible" message={profitability.error ? errorMessage(profitability.error) : ''} />
+        ) : (
+          <>
+            <Banner tone="info" title="Marge contributive (non-bénéfice net)" message={profitability.data.profitability.disclaimer} />
+
+            <SectionTitle>Acquisition & conversion</SectionTitle>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: SPACING.sm }}>
+              <StatTile label="Utilisateurs gratuits" value={profitability.data.users.freeUsers} />
+              <StatTile label="Utilisateurs payants" value={profitability.data.users.paidUsers} />
+              <StatTile label="Taux de conversion" value={`${profitability.data.users.conversionRatePct.toFixed(1)} %`} />
+              <StatTile label="Abus bloqués" value={profitability.data.users.blockedAbuseAttempts} />
+              <StatTile label="Parrainages récompensés" value={profitability.data.referrals.rewarded} />
+            </View>
+
+            <SectionTitle>Essayages & dépenses FASHN</SectionTitle>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: SPACING.sm }}>
+              <StatTile label="Essayages réussis" value={profitability.data.tryons.totalSucceeded} />
+              <StatTile label="Standard" value={profitability.data.tryons.standardTryons} />
+              <StatTile label="Haute Qualité HD" value={profitability.data.tryons.hdTryons} />
+              <StatTile label="Gratuits (3 offerts)" value={profitability.data.tryons.freeTryons} />
+              <StatTile label="Dépense FASHN" value={`${(profitability.data.costs.fashnActualUsdCents / 100).toFixed(3)} USD`} />
+              <StatTile label="FASHN en EUR" value={formatPrice(Math.round(profitability.data.costs.fashnActualEurCents))} />
+            </View>
+
+            <SectionTitle>Recettes, taxes & marge restante</SectionTitle>
+            <Card style={{ gap: 6 }}>
+              <Row style={{ justifyContent: 'space-between' }}>
+                <Txt variant="label">Recettes encaissées TTC</Txt>
+                <Txt variant="h2">{formatPrice(profitability.data.revenue.grossEurCents)}</Txt>
+              </Row>
+              <Txt variant="caption" color={colors.textMuted}>
+                Web Stripe : {profitability.data.revenue.byChannel.webStripe.count} paiement(s) · {formatPrice(profitability.data.revenue.byChannel.webStripe.grossEurCents)} (frais {formatPrice(profitability.data.revenue.byChannel.webStripe.feesEurCents)}){'\n'}
+                iOS App Store : {profitability.data.revenue.byChannel.iosAppStore.count} paiement(s) · {formatPrice(profitability.data.revenue.byChannel.iosAppStore.grossEurCents)} (frais {formatPrice(profitability.data.revenue.byChannel.iosAppStore.feesEurCents)})
+              </Txt>
+              <Txt variant="caption" color={colors.textMuted}>
+                TVA estimée ({Math.round(profitability.data.assumptions.vatRate * 100)} %) : {formatPrice(profitability.data.revenue.vatEurCents)} · CA HT : {formatPrice(profitability.data.revenue.netExVatEurCents)}{'\n'}
+                FASHN réel : {formatPrice(Math.round(profitability.data.costs.fashnActualEurCents))} · Styliste IA : {formatPrice(Math.round(profitability.data.costs.stylistAiEurCents))} · Stockage variable estimé : {formatPrice(Math.round(profitability.data.costs.estimatedStorageEurCents))}
+              </Txt>
+              <Row style={{ justifyContent: 'space-between', paddingTop: 6 }}>
+                <Txt variant="title">Marge contributive restante</Txt>
+                <Txt variant="h2" color={profitability.data.profitability.contributionMarginEurCents >= 0 ? colors.success : colors.danger}>
+                  {formatPrice(Math.round(profitability.data.profitability.contributionMarginEurCents))}
+                </Txt>
+              </Row>
+              <Txt variant="caption" color={colors.textMuted}>
+                Coût variable moyen / utilisateur : {(profitability.data.profitability.avgCostPerUserEurCents / 100).toFixed(3)} € · Revenu moyen / payant : {formatPrice(Math.round(profitability.data.profitability.avgRevenuePerPaidUserEurCents))}
+              </Txt>
+            </Card>
+
+            <SectionTitle>Rentabilité unitaire par pack (Standard 1 crédit)</SectionTitle>
+            {profitability.data.packEconomics.map((p) => (
+              <Card key={p.planId} variant={p.isBestValue ? 'accent' : 'default'} style={{ gap: 4 }}>
+                <Row style={{ justifyContent: 'space-between' }}>
+                  <Txt variant="title">{p.name}</Txt>
+                  <Badge label={formatPrice(p.priceCents, p.currency)} tone={p.isBestValue ? 'accent' : 'neutral'} />
+                </Row>
+                <Txt variant="caption" color={colors.textMuted}>
+                  Web Stripe (1,5 % + 0,25 €) : marge {formatPrice(Math.round(p.channels.webStripe.contributionMarginCents))} ({p.channels.webStripe.contributionMarginPct} %){'\n'}
+                  iOS Small Business (15 %) : marge {formatPrice(Math.round(p.channels.iosSmallBusiness15.contributionMarginCents))} ({p.channels.iosSmallBusiness15.contributionMarginPct} %){'\n'}
+                  iOS Standard UE (26 %) : marge {formatPrice(Math.round(p.channels.iosStandardEu26.contributionMarginCents))} ({p.channels.iosStandardEu26.contributionMarginPct} %)
+                </Txt>
+              </Card>
+            ))}
           </>
         )
       ) : null}

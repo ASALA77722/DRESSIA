@@ -82,6 +82,10 @@ export function deleteConfirmation(): Confirmation {
  * Corps de la requête de lancement. `confirm: true` atteste que l'utilisateur a validé l'envoi de sa photo
  * et de ses vêtements au fournisseur ; le serveur refuse toute requête sans cette confirmation.
  */
-export function launchBody(personFileId: string, garmentIds: string[]): { personFileId: string; garmentIds: string[]; confirm: true } {
-  return { personFileId, garmentIds, confirm: true };
+export function launchBody(
+  personFileId: string,
+  garmentIds: string[],
+  quality: 'standard' | 'hd' = 'standard'
+): { personFileId: string; garmentIds: string[]; quality?: 'hd'; confirm: true } {
+  return quality === 'hd' ? { personFileId, garmentIds, quality: 'hd', confirm: true } : { personFileId, garmentIds, confirm: true };
 }

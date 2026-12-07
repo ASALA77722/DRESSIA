@@ -33,6 +33,7 @@ export interface AccountSummary {
   user: User;
   preferences: Preferences | null;
   credits: Credits;
+  freeTrialEligible?: boolean;
   flags: Record<string, boolean>;
   termsVersion: string;
   privacyVersion: string;
@@ -189,6 +190,8 @@ export interface TryOnProviderStatus {
   multiGarment: boolean;
   supportedSlots: string[];
   costPerGenerationCents: number;
+  creditsPerGeneration?: number;
+  isHd?: boolean;
   costBasis: string;
   currency: string;
   dataRetention: string | null;
@@ -265,6 +268,34 @@ export interface SearchResult {
   detected?: { type: string | null; category: string | null; color: string; colorLabel: string; confidence: number };
 }
 
+export interface ChannelEconomics {
+  grossCents: number;
+  vatCents: number;
+  netExVatCents: number;
+  paymentFeeCents: number;
+  fashnCostEurCents: number;
+  storageCostEurCents: number;
+  contributionMarginCents: number;
+  contributionMarginPct: number;
+}
+
+export interface PackEconomics {
+  planId: string;
+  name: string;
+  credits: number;
+  priceCents: number;
+  currency: string;
+  pricePerTryonCents: number;
+  savingsVsBasePct: number;
+  isBestValue: boolean;
+  channels: {
+    webStripe: ChannelEconomics;
+    iosSmallBusiness15: ChannelEconomics;
+    iosStandardEu26: ChannelEconomics;
+  };
+  disclaimer: string;
+}
+
 export interface Plan {
   id: string;
   name: string;
@@ -277,6 +308,42 @@ export interface Plan {
   features: string[];
   isActive: boolean;
   isHypothesis: boolean;
+  economics?: PackEconomics | null;
+}
+
+export interface ReferralSummary {
+  code: string;
+  maxRewarded: number;
+  rewardedCount: number;
+  pendingCount: number;
+  remainingRewardSlots: number;
+  referrerRewardCredits: number;
+  refereeRewardCredits: number;
+  claimedByMe: {
+    id: string;
+    status: string;
+    referrerCredits: number;
+    refereeCredits: number;
+    rewardedAt: string | null;
+  } | null;
+}
+
+export interface ReviewDto {
+  id: string;
+  authorName: string;
+  rating: number;
+  comment: string;
+  verifiedTryonsCount: number;
+  createdAt: string;
+}
+
+export interface ReviewsResponse {
+  reviews: ReviewDto[];
+  averageRating: number | null;
+  totalCount: number;
+  canReview: boolean;
+  succeededTryons: number;
+  myReview: ReviewDto | null;
 }
 
 export interface LedgerEntry {
@@ -297,7 +364,7 @@ export interface HomeData {
     stylist: { available: boolean; llm: boolean; label: string };
     shopping: { available: boolean; label: string };
   };
-  quota: { plan: 'free' | 'premium'; limit: number; used: number; remaining: number };
+  quota: { plan: 'free' | 'premium'; limit: number; used: number; remaining: number; oneTime?: boolean; eligible?: boolean };
   credits: Credits;
   suggestions: { enabled: boolean; engine: string; proposals: Proposal[]; reason: string | null };
   recentTryons: TryOnJob[];

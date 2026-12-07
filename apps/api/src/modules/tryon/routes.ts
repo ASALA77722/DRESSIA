@@ -19,6 +19,7 @@ const photoSchema = z.object({
 const tryOnSchema = z.object({
   personFileId: z.uuid(),
   garmentIds: z.array(z.uuid()).min(1).max(4),
+  quality: z.enum(['standard', 'hd']).optional(),
   /** Ignoré pour les comptes ordinaires : seul un administrateur peut imposer un fournisseur (essais). */
   provider: z.string().trim().max(40).optional(),
   /** Confirmation explicite de l'envoi de la photo et des vêtements au fournisseur d'essayage. */
@@ -85,6 +86,8 @@ export function registerTryOnRoutes(app: FastifyInstance, ctx: AppContext, guard
             multiGarment: capabilities?.multiGarment ?? false,
             supportedSlots: capabilities?.supportedSlots ?? [],
             costPerGenerationCents: p.costPerGenerationCents,
+            creditsPerGeneration: service.creditsPerGeneration(p),
+            isHd: p.provider === 'fashn-max' || (!p.localOnly && p.costPerGenerationCents > 7.5),
             costBasis: p.costBasis,
             currency: p.currency,
             dataRetention: p.dataRetention,
@@ -194,15 +197,17 @@ export function registerTryOnRoutes(app: FastifyInstance, ctx: AppContext, guard
   app.post('/tryon/:id/retry', { preHandler: requireAuth, config: { rateLimit: { max: 20, timeWindow: '10 minutes' } } }, async (req, reply) => {
     const { userId } = authOf(req);
     const { id } = parse(z.object({ id: z.uuid() }), req.params);
-    const body = parse(z.object({ confirm: z.boolean().optional() }), req.body ?? {});
+    const body = parse(z.object({ confirm: z.boolean().optional(), quality: z.enum(['standard', 'hd']).optional() }), req.body ?? {});
     assertConfirmed(body.confirm);
     const previous = await service.getJob(userId, id);
     if (!previous.personFileId) {
       throw badRequest('PERSON_PHOTO_NOT_FOUND', 'La photo personnelle utilisée pour cet essayage a été supprimée : choisissez-en une autre.');
     }
+    const inferredQuality = previous.provider === 'fashn-max' ? 'hd' : 'standard';
     const job = await service.createJob(userId, {
       personFileId: previous.personFileId,
       garmentIds: previous.garments.map((g) => g.garmentId),
+      quality: body.quality ?? inferredQuality,
     });
     await service.runJob(job.id).catch(() => {
       // L'erreur est déjà consignée par le service (runJob) avec les secrets expurgés.
