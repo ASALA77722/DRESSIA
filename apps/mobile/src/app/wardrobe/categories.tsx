@@ -1,11 +1,12 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { Plus, Trash2 } from 'lucide-react-native';
+import { Plus, Tag, Trash2 } from 'lucide-react-native';
 import { useState } from 'react';
+import { View } from 'react-native';
 import { apiRequest, errorMessage } from '@/api/client';
 import { useApiQuery } from '@/api/hooks';
 import type { CategoryDef, CustomCategory } from '@/api/types';
 import { useToast } from '@/components/toast';
-import { Banner, Button, Card, EmptyState, Input, Loading, Row, Screen, SectionTitle, Txt } from '@/components/ui';
+import { Badge, Banner, Button, Card, Divider, EmptyState, Input, Loading, PageHeader, Row, Screen, SectionTitle, Txt } from '@/components/ui';
 import { useTheme } from '@/theme/ThemeProvider';
 import { confirmDialog } from '@/utils/dialog';
 
@@ -51,14 +52,16 @@ export default function CategoriesScreen() {
 
   return (
     <Screen>
-      <Txt variant="body" color={colors.textMuted}>
-        Les catégories personnalisées complètent les catégories de base. Un vêtement classé dans une catégorie personnalisée est considéré comme un accessoire pour la composition des tenues.
-      </Txt>
+      <PageHeader
+        eyebrow="ORGANISATION"
+        title="Catégories personnalisées"
+        subtitle="Complétez les catégories de base. Les catégories personnalisées sont traitées comme accessoires pour les tenues."
+      />
 
-      <Card style={{ gap: 8 }}>
+      <Card style={{ gap: 10 }}>
         <Input label="Nouvelle catégorie" value={name} onChangeText={setName} placeholder="Ex. : Écharpes" />
         {error ? <Banner tone="error" title="Erreur" message={error} /> : null}
-        <Button label="Créer" onPress={() => void add()} loading={saving} icon={<Plus size={18} color={colors.onAccent} />} />
+        <Button label="Créer" onPress={() => void add()} loading={saving} icon={<Plus size={17} color={colors.onAccent} />} />
       </Card>
 
       <SectionTitle>Vos catégories</SectionTitle>
@@ -69,21 +72,28 @@ export default function CategoriesScreen() {
           <Card key={category.id}>
             <Row style={{ justifyContent: 'space-between' }}>
               <Txt variant="title">{category.label}</Txt>
-              <Button label="Supprimer" variant="ghost" compact onPress={() => void remove(category)} icon={<Trash2 size={16} color={colors.danger} />} />
+              <Button label="Supprimer" variant="ghost" compact onPress={() => void remove(category)} icon={<Trash2 size={15} color={colors.danger} />} />
             </Row>
           </Card>
         ))
       ) : (
-        <EmptyState title="Aucune catégorie personnalisée" message="Créez-en une pour classer les pièces qui n’entrent dans aucune catégorie de base." />
+        <EmptyState
+          title="Aucune catégorie personnalisée"
+          message="Créez-en une pour classer les pièces qui n’entrent dans aucune catégorie de base."
+          icon={<Tag size={24} color={colors.accent} />}
+        />
       )}
 
       <SectionTitle>Catégories de base</SectionTitle>
-      <Card style={{ gap: 6 }}>
-        {categories.data?.system.map((category) => (
-          <Row key={category.slug} style={{ justifyContent: 'space-between' }}>
-            <Txt variant="body">{category.label}</Txt>
-            <Txt variant="caption" color={colors.textMuted}>{category.slot}</Txt>
-          </Row>
+      <Card style={{ gap: 10 }}>
+        {categories.data?.system.map((category, idx) => (
+          <View key={category.slug} style={{ gap: 10 }}>
+            <Row style={{ justifyContent: 'space-between' }}>
+              <Txt variant="body">{category.label}</Txt>
+              <Badge label={category.slot} />
+            </Row>
+            {idx < (categories.data?.system.length ?? 0) - 1 ? <Divider /> : null}
+          </View>
         ))}
       </Card>
     </Screen>

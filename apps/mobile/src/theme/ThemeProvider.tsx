@@ -1,6 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { useColorScheme } from 'react-native';
+import { Platform, useColorScheme } from 'react-native';
 import { ACCENTS, buildPalette, type Palette, type ThemeMode } from './tokens';
 
 interface ThemeContextValue {
@@ -18,7 +18,8 @@ const ThemeContext = createContext<ThemeContextValue | null>(null);
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
   const system = useColorScheme();
-  const [mode, setModeState] = useState<ThemeMode>('system');
+  // Base sombre par défaut pour une immersion cohérente dès le premier affichage.
+  const [mode, setModeState] = useState<ThemeMode>('dark');
   const [accent, setAccentState] = useState<string>(ACCENTS[0]!.slug);
 
   useEffect(() => {
@@ -46,14 +47,32 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
 
   const setAccent = useCallback(
     (slug: string) => {
-      setAccentState(slug);
-      persist({ mode, accent: slug });
+      const normalized = ACCENTS.some((a) => a.slug === slug) ? slug : ACCENTS[0]!.slug;
+      setAccentState(normalized);
+      persist({ mode, accent: normalized });
     },
     [mode, persist]
   );
 
   const isDark = mode === 'dark' || (mode === 'system' && system === 'dark');
   const colors = useMemo(() => buildPalette(isDark ? 'dark' : 'light', accent), [isDark, accent]);
+
+  useEffect(() => {
+    if (Platform.OS === 'web' && typeof document !== 'undefined') {
+      document.documentElement.style.backgroundColor = colors.background;
+      document.documentElement.style.colorScheme = isDark ? 'dark' : 'light';
+      document.body.style.backgroundColor = colors.background;
+      const metaTheme = document.querySelector('meta[name="theme-color"]');
+      if (metaTheme) metaTheme.setAttribute('content', colors.background);
+      return;
+    }
+    if (Platform.OS !== 'web') {
+      void import('expo-system-ui')
+        .then((mod) => mod.setBackgroundColorAsync(colors.background))
+        .catch(() => undefined);
+    }
+  }, [colors.background, isDark]);
+
   const value = useMemo(() => ({ mode, accent, isDark, colors, setMode, setAccent }), [mode, accent, isDark, colors, setMode, setAccent]);
 
   return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;

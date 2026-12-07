@@ -1,6 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { Plus, Search, Tag, Trash2 } from 'lucide-react-native';
+import { Plus, Search, Shirt, Tag, Trash2 } from 'lucide-react-native';
 import { useMemo, useState } from 'react';
 import { RefreshControl, ScrollView, useWindowDimensions, View } from 'react-native';
 import { apiRequest, errorMessage } from '@/api/client';
@@ -8,7 +8,7 @@ import { useApiQuery } from '@/api/hooks';
 import type { CustomCategory, CategoryDef, Garment, Outfit } from '@/api/types';
 import { GarmentCard, RemoteImage } from '@/components/garment';
 import { useToast } from '@/components/toast';
-import { Button, Card, Chip, EmptyState, Input, LinkButton, Loading, Row, Screen, Txt } from '@/components/ui';
+import { Badge, Button, Card, Chip, EmptyState, Input, LinkButton, Loading, PageHeader, Row, Screen, SegmentedControl, Txt } from '@/components/ui';
 import { useTheme } from '@/theme/ThemeProvider';
 import { RADIUS, SPACING } from '@/theme/tokens';
 import { useCategoryLabel } from '@/utils/labels';
@@ -36,18 +36,19 @@ export default function DressingScreen() {
 
   const categories = useApiQuery<CategoriesResponse>(['wardrobe', 'categories'], '/wardrobe/categories');
   const query = useMemo(() => {
-    const params = new URLSearchParams();
-    if (category) params.set('category', category);
-    if (favoritesOnly) params.set('favorite', 'true');
-    if (search.trim()) params.set('q', search.trim());
-    if (sort !== 'recent') params.set('sort', sort);
-    const s = params.toString();
+    const p = new URLSearchParams();
+    if (category) p.set('category', category);
+    if (favoritesOnly) p.set('favorite', 'true');
+    if (search.trim()) p.set('q', search.trim());
+    if (sort !== 'recent') p.set('sort', sort);
+    const s = p.toString();
     return s ? `?${s}` : '';
   }, [category, favoritesOnly, search, sort]);
   const garments = useApiQuery<{ garments: Garment[] }>(['garments', query], `/wardrobe/garments${query}`);
   const outfits = useApiQuery<{ outfits: Outfit[] }>(['outfits'], '/wardrobe/outfits', { enabled: segment === 'outfits' });
 
-  const cardWidth = Math.min(220, (Math.min(width, 900) - SPACING.md * 2 - SPACING.sm) / 2);
+  const containerWidth = Math.min(width, 720);
+  const cardWidth = Math.max(140, (containerWidth - 36 - SPACING.sm) / 2);
 
   async function toggleFavorite(garment: Garment) {
     try {
@@ -72,15 +73,27 @@ export default function DressingScreen() {
 
   return (
     <Screen refreshControl={<RefreshControl refreshing={garments.isRefetching} onRefresh={() => void garments.refetch()} tintColor={colors.accent} />}>
-      <Row style={{ justifyContent: 'space-between' }}>
-        <Txt variant="h1">Dressing</Txt>
-        <Button label="Ajouter" onPress={() => router.push('/wardrobe/add')} icon={<Plus size={18} color={colors.onAccent} />} compact />
-      </Row>
+      <PageHeader
+        eyebrow="GARDE-ROBE"
+        title="Dressing"
+        right={
+          <Button
+            label="Ajouter"
+            onPress={() => router.push('/wardrobe/add')}
+            icon={<Plus size={16} color={colors.onAccent} />}
+            compact
+          />
+        }
+      />
 
-      <Row gap={SPACING.sm}>
-        <Chip label="Vêtements" selected={segment === 'garments'} onPress={() => setSegment('garments')} />
-        <Chip label="Tenues" selected={segment === 'outfits'} onPress={() => setSegment('outfits')} />
-      </Row>
+      <SegmentedControl
+        value={segment}
+        onChange={setSegment}
+        options={[
+          { value: 'garments', label: 'Vêtements' },
+          { value: 'outfits', label: 'Tenues' },
+        ]}
+      />
 
       {segment === 'garments' ? (
         <>
@@ -90,9 +103,17 @@ export default function DressingScreen() {
             onChangeText={setSearch}
             autoCapitalize="none"
             returnKeyType="search"
+            leftIcon={<Search size={16} color={colors.textMuted} />}
           />
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: SPACING.sm }}>
-            <Chip label="Tout" selected={!category && !favoritesOnly} onPress={() => { setCategory(''); setFavoritesOnly(false); }} />
+            <Chip
+              label="Tout"
+              selected={!category && !favoritesOnly}
+              onPress={() => {
+                setCategory('');
+                setFavoritesOnly(false);
+              }}
+            />
             <Chip label="Favoris" selected={favoritesOnly} onPress={() => setFavoritesOnly((v) => !v)} />
             {categories.data?.system.map((c) => (
               <Chip key={c.slug} label={c.label} selected={category === c.slug} onPress={() => setCategory(category === c.slug ? '' : c.slug)} />
@@ -101,9 +122,12 @@ export default function DressingScreen() {
               <Chip key={c.id} label={c.label} selected={category === c.slug} onPress={() => setCategory(category === c.slug ? '' : c.slug)} />
             ))}
           </ScrollView>
-          <Row style={{ justifyContent: 'space-between' }}>
-            <Txt variant="caption" color={colors.textMuted}>{garments.data ? `${garments.data.garments.length} pièce${garments.data.garments.length > 1 ? 's' : ''}` : ''}</Txt>
-            <Row gap={6}>
+
+          <Row style={{ justifyContent: 'space-between', flexWrap: 'wrap' }} gap={SPACING.sm}>
+            <Txt variant="caption" color={colors.textMuted}>
+              {garments.data ? `${garments.data.garments.length} pièce${garments.data.garments.length > 1 ? 's' : ''}` : ''}
+            </Txt>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
               {(['recent', 'name', 'wear', 'price'] as const).map((s) => (
                 <Chip
                   key={s}
@@ -112,7 +136,7 @@ export default function DressingScreen() {
                   onPress={() => setSort(s)}
                 />
               ))}
-            </Row>
+            </ScrollView>
           </Row>
 
           {garments.isLoading ? (
@@ -135,7 +159,11 @@ export default function DressingScreen() {
           ) : (
             <EmptyState
               title="Aucun vêtement"
-              message={search || category || favoritesOnly ? 'Aucun résultat pour ces filtres.' : 'Ajoutez votre premier vêtement : la catégorie et la couleur sont détectées automatiquement.'}
+              message={
+                search || category || favoritesOnly
+                  ? 'Aucun résultat pour ces filtres.'
+                  : 'Ajoutez votre premier vêtement : la catégorie et la couleur sont détectées automatiquement.'
+              }
               actionLabel={search || category || favoritesOnly ? 'Effacer les filtres' : 'Ajouter un vêtement'}
               onAction={() => {
                 if (search || category || favoritesOnly) {
@@ -146,29 +174,33 @@ export default function DressingScreen() {
                   router.push('/wardrobe/add');
                 }
               }}
-              icon={<Search size={28} color={colors.textMuted} />}
+              icon={search || category || favoritesOnly ? <Search size={24} color={colors.accent} /> : <Shirt size={24} color={colors.accent} />}
             />
           )}
-          <Row style={{ justifyContent: 'center' }}>
+
+          <Row style={{ justifyContent: 'center', paddingTop: 4 }}>
             <LinkButton label="Gérer les catégories personnalisées" onPress={() => router.push('/wardrobe/categories')} />
           </Row>
         </>
       ) : (
         <>
-          <Button label="Composer une tenue" onPress={() => router.push('/wardrobe/outfit-new')} icon={<Plus size={18} color={colors.onAccent} />} />
+          <Button label="Composer une tenue" onPress={() => router.push('/wardrobe/outfit-new')} icon={<Plus size={17} color={colors.onAccent} />} />
           {outfits.isLoading ? (
             <Loading />
           ) : outfits.data && outfits.data.outfits.length ? (
             outfits.data.outfits.map((outfit) => (
               <Card key={outfit.id} style={{ gap: SPACING.sm }}>
-                <Row style={{ justifyContent: 'space-between' }}>
-                  <View style={{ flex: 1 }}>
+                <Row style={{ justifyContent: 'space-between', alignItems: 'flex-start' }}>
+                  <View style={{ flex: 1, gap: 4 }}>
                     <Txt variant="title">{outfit.name}</Txt>
-                    <Txt variant="caption" color={colors.textMuted}>
-                      {[outfit.occasion, outfit.season, outfit.source === 'stylist' ? 'styliste' : outfit.source === 'suggestion' ? 'suggestion' : null].filter(Boolean).join(' · ') || 'Composition libre'}
-                    </Txt>
+                    <Row gap={6} style={{ flexWrap: 'wrap' }}>
+                      {outfit.occasion ? <Badge label={outfit.occasion} /> : null}
+                      {outfit.season ? <Badge label={outfit.season} /> : null}
+                      {outfit.source === 'stylist' ? <Badge label="Styliste" tone="accent" /> : null}
+                      {outfit.source === 'suggestion' ? <Badge label="Suggestion" tone="accent" /> : null}
+                    </Row>
                   </View>
-                  <Button label="Supprimer" variant="ghost" compact onPress={() => void removeOutfit(outfit)} icon={<Trash2 size={16} color={colors.danger} />} />
+                  <Button label="Supprimer" variant="ghost" compact onPress={() => void removeOutfit(outfit)} icon={<Trash2 size={15} color={colors.danger} />} />
                 </Row>
                 <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: SPACING.sm }}>
                   {outfit.items.map((item) => (
@@ -187,7 +219,7 @@ export default function DressingScreen() {
               message="Composez une tenue à partir de vos vêtements ou enregistrez une suggestion du styliste."
               actionLabel="Composer une tenue"
               onAction={() => router.push('/wardrobe/outfit-new')}
-              icon={<Tag size={28} color={colors.textMuted} />}
+              icon={<Tag size={24} color={colors.accent} />}
             />
           )}
         </>

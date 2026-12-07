@@ -8,7 +8,7 @@ import { useApiQuery } from '@/api/hooks';
 import type { Catalog, Garment, Outfit, Proposal } from '@/api/types';
 import { RemoteImage } from '@/components/garment';
 import { useToast } from '@/components/toast';
-import { Banner, Button, Card, Chip, EmptyState, Input, Loading, Row, Screen, SectionTitle, Txt } from '@/components/ui';
+import { Banner, Button, Card, Chip, EmptyState, Input, Loading, PageHeader, Row, Screen, SectionTitle, Txt } from '@/components/ui';
 import { useTheme } from '@/theme/ThemeProvider';
 import { RADIUS, SPACING } from '@/theme/tokens';
 
@@ -33,7 +33,7 @@ export default function NewOutfitScreen() {
 
   const list = garments.data?.garments ?? [];
   const byId = new Map(list.map((g) => [g.id, g]));
-  const tile = (Math.min(width, 900) - SPACING.md * 2 - SPACING.sm * 2) / 3;
+  const tile = Math.max(96, (Math.min(width, 720) - 36 - SPACING.sm * 2) / 3);
 
   function toggle(id: string) {
     setSelected((current) => (current.includes(id) ? current.filter((x) => x !== id) : [...current, id]));
@@ -90,15 +90,17 @@ export default function NewOutfitScreen() {
 
   return (
     <Screen>
+      <PageHeader eyebrow="LOOKBOOK" title="Composer une tenue" />
+
       <Input label="Nom de la tenue" value={name} onChangeText={setName} placeholder="Ex. : Tenue de bureau" />
 
-      <Txt variant="label">Occasion</Txt>
+      <Txt variant="label" color={colors.textMuted}>Occasion</Txt>
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: SPACING.sm }}>
         {catalog.data?.occasions.map((o) => (
           <Chip key={o.slug} label={o.label} selected={occasion === o.slug} onPress={() => setOccasion(occasion === o.slug ? '' : o.slug)} />
         ))}
       </View>
-      <Txt variant="label">Saison</Txt>
+      <Txt variant="label" color={colors.textMuted}>Saison</Txt>
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: SPACING.sm }}>
         {catalog.data?.seasons.map((s) => (
           <Chip key={s.slug} label={s.label} selected={season === s.slug} onPress={() => setSeason(season === s.slug ? '' : s.slug)} />
@@ -116,14 +118,14 @@ export default function NewOutfitScreen() {
               <Pressable key={g.id} accessibilityRole="button" accessibilityState={{ selected: active }} onPress={() => toggle(g.id)} style={{ width: tile }}>
                 <RemoteImage
                   uri={g.signedUrl}
-                  style={{ width: tile, height: tile * 4 / 3, borderRadius: RADIUS.sm, borderWidth: active ? 3 : 1, borderColor: active ? colors.accent : colors.border }}
+                  style={{ width: tile, height: tile * 4 / 3, borderRadius: RADIUS.md, borderWidth: active ? 2.5 : 1, borderColor: active ? colors.accent : colors.border }}
                 />
                 {active ? (
-                  <View style={{ position: 'absolute', top: 6, right: 6, width: 24, height: 24, borderRadius: 12, backgroundColor: colors.accent, alignItems: 'center', justifyContent: 'center' }}>
-                    <Check size={15} color={colors.onAccent} />
+                  <View style={{ position: 'absolute', top: 8, right: 8, width: 24, height: 24, borderRadius: 12, backgroundColor: colors.accent, alignItems: 'center', justifyContent: 'center' }}>
+                    <Check size={14} color={colors.onAccent} />
                   </View>
                 ) : null}
-                <Txt variant="caption" numberOfLines={1} style={{ marginTop: 4 }}>{g.name}</Txt>
+                <Txt variant="caption" numberOfLines={1} style={{ marginTop: 6 }}>{g.name}</Txt>
               </Pressable>
             );
           })}
@@ -136,7 +138,7 @@ export default function NewOutfitScreen() {
       <Txt variant="caption" color={colors.textMuted}>
         Calculées à partir de votre dressing (harmonie des couleurs, occasion, saison). Les vêtements sélectionnés sont imposés.
       </Txt>
-      <Button label="Proposer des tenues" variant="secondary" onPress={() => void suggest()} loading={loading} icon={<Sparkles size={18} color={colors.text} />} />
+      <Button label="Proposer des tenues" variant="secondary" onPress={() => void suggest()} loading={loading} icon={<Sparkles size={17} color={colors.text} />} />
       {reason ? <Banner tone="info" title="Aucune proposition" message={reason} /> : null}
       {proposals.map((proposal, index) => (
         <Card key={`${proposal.title}-${index}`} style={{ gap: SPACING.sm }}>

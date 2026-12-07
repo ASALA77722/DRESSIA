@@ -23,6 +23,9 @@ jest.mock('@react-native-async-storage/async-storage', () => {
   };
 });
 
+// Icônes Lucide (ESM) : mock simple pour les tests Jest en CommonJS.
+jest.mock('lucide-react-native', () => new Proxy({}, { get: () => require('react-native').View }));
+
 // Stockage sécurisé du jeton : version simulée.
 jest.mock('expo-secure-store', () => {
   const store = new Map();

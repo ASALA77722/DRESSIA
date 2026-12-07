@@ -8,7 +8,7 @@ import { useApiQuery } from '@/api/hooks';
 import type { Analysis, Catalog, CategoryDef, CustomCategory, FileDto, Garment } from '@/api/types';
 import { RemoteImage } from '@/components/garment';
 import { useToast } from '@/components/toast';
-import { Banner, Button, Card, Chip, Input, Loading, Row, Screen, SectionTitle, Txt } from '@/components/ui';
+import { Banner, Button, Card, Chip, Input, Loading, PageHeader, Row, Screen, SectionTitle, Txt } from '@/components/ui';
 import { useTheme } from '@/theme/ThemeProvider';
 import { RADIUS, SPACING } from '@/theme/tokens';
 import { pickImage, uploadImage } from '@/utils/picker';
@@ -111,31 +111,45 @@ export default function AddGarmentScreen() {
 
   return (
     <Screen>
+      <PageHeader eyebrow="GARDE-ROBE" title="Ajouter une pièce" />
+
       {!file ? (
-        <Card style={{ gap: SPACING.md, alignItems: 'center', paddingVertical: SPACING.xl }}>
-          <Txt variant="h2">Photographiez le vêtement</Txt>
-          <Txt variant="body" color={colors.textMuted} style={{ textAlign: 'center' }}>
+        <Card variant="accent" style={{ gap: SPACING.md, alignItems: 'center', paddingVertical: SPACING.xl }}>
+          <View
+            style={{
+              width: 56,
+              height: 56,
+              borderRadius: 28,
+              backgroundColor: colors.accentSoft,
+              borderColor: colors.accentBorder,
+              borderWidth: 1,
+              alignItems: 'center',
+              justifyContent: 'center',
+            }}
+          >
+            <Camera size={24} color={colors.accent} />
+          </View>
+          <Txt variant="h2" style={{ textAlign: 'center' }}>Photographiez le vêtement</Txt>
+          <Txt variant="body" color={colors.textMuted} style={{ textAlign: 'center', maxWidth: 340 }}>
             Posez le vêtement à plat, bien éclairé. Le type, la catégorie et la couleur sont détectés automatiquement ; vous pourrez les corriger.
           </Txt>
           <Row gap={SPACING.sm}>
-            <Button label="Galerie" onPress={() => void choose('library')} icon={<ImageIcon size={18} color={colors.onAccent} />} />
-            <Button label="Appareil photo" variant="secondary" onPress={() => void choose('camera')} icon={<Camera size={18} color={colors.text} />} />
+            <Button label="Galerie" onPress={() => void choose('library')} icon={<ImageIcon size={17} color={colors.onAccent} />} />
+            <Button label="Appareil photo" variant="secondary" onPress={() => void choose('camera')} icon={<Camera size={17} color={colors.text} />} />
           </Row>
           {busy ? <Loading label="Envoi de la photo…" /> : null}
           {error ? <Banner tone="error" title="Erreur" message={error} /> : null}
         </Card>
       ) : (
         <>
-          <Card style={{ gap: SPACING.sm, alignItems: 'center' }}>
+          <Card style={{ gap: SPACING.sm, alignItems: 'center', padding: 14 }}>
             <RemoteImage uri={file.signedUrl} style={{ width: 220, height: 290, borderRadius: RADIUS.md }} />
-            <Row gap={SPACING.sm}>
-              <Button label="Changer la photo" variant="ghost" compact onPress={() => setFile(null)} />
-            </Row>
+            <Button label="Changer la photo" variant="ghost" compact onPress={() => setFile(null)} />
           </Card>
 
           {busy ? <Loading label="Analyse de la photo…" /> : null}
           {analysis ? (
-            <Card style={{ gap: 6 }}>
+            <Card variant="accent" style={{ gap: 8 }}>
               <Txt variant="title">Détection automatique</Txt>
               <Row gap={SPACING.sm} style={{ flexWrap: 'wrap' }}>
                 <Chip label={analysis.type ? `Type : ${analysis.type}` : 'Type non reconnu'} selected={!!analysis.type} />
@@ -154,7 +168,7 @@ export default function AddGarmentScreen() {
           <SectionTitle>Informations</SectionTitle>
           <Input label="Nom (facultatif)" value={name} onChangeText={setName} placeholder="Ex. : Chemise en lin" />
 
-          <Txt variant="label">Catégorie</Txt>
+          <Txt variant="label" color={colors.textMuted}>Catégorie</Txt>
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: SPACING.sm }}>
             {allCategories.map((c) => (
               <Chip key={c.slug} label={c.label} selected={category === c.slug} onPress={() => setCategory(c.slug)} />
@@ -162,7 +176,7 @@ export default function AddGarmentScreen() {
           </View>
           {!category ? <Txt variant="caption" color={colors.warning}>Choisissez une catégorie si la détection n’a pas pu la déterminer.</Txt> : null}
 
-          <Txt variant="label">Couleur</Txt>
+          <Txt variant="label" color={colors.textMuted}>Couleur</Txt>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: SPACING.sm }}>
             {catalog.data?.colors.map((c) => (
               <Chip key={c.slug} label={c.label} color={c.hex} selected={color === c.slug} onPress={() => setColor(c.slug)} />
@@ -176,7 +190,7 @@ export default function AddGarmentScreen() {
           <Row gap={SPACING.sm}>
             <Input label="Taille (facultatif)" value={size} onChangeText={setSize} style={{ flex: 1 }} />
             <View style={{ flex: 1, gap: 6 }}>
-              <Txt variant="label">Saison</Txt>
+              <Txt variant="label" color={colors.textMuted}>Saison</Txt>
               <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: SPACING.sm }}>
                 {catalog.data?.seasons.map((s) => (
                   <Chip key={s.slug} label={s.label} selected={season === s.slug} onPress={() => setSeason(season === s.slug ? '' : s.slug)} />
@@ -185,7 +199,7 @@ export default function AddGarmentScreen() {
             </View>
           </Row>
 
-          <Txt variant="label">Occasions</Txt>
+          <Txt variant="label" color={colors.textMuted}>Occasions</Txt>
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: SPACING.sm }}>
             {catalog.data?.occasions.map((o) => (
               <Chip key={o.slug} label={o.label} selected={occasions.includes(o.slug)} onPress={() => toggleOccasion(o.slug)} />

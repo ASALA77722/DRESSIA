@@ -122,14 +122,14 @@ export function colorBySlug(slug: string): ColorDef | undefined {
   return [...COLORS, ...SPECIAL_COLORS].find((c) => c.slug === slug);
 }
 
-/** Couleurs d'accentuation personnalisables dans l'application (mode clair et sombre). */
+/** Couleurs d'accentuation personnalisables dans l'application (mode sombre et clair). */
 export const ACCENTS = [
-  { slug: 'safran', label: 'Safran', hex: '#D99B26' },
-  { slug: 'terracotta', label: 'Terracotta', hex: '#C0603A' },
-  { slug: 'sauge', label: 'Sauge', hex: '#6F8F72' },
-  { slug: 'encre', label: 'Encre', hex: '#2B3A67' },
-  { slug: 'prune', label: 'Prune', hex: '#6A3D6E' },
-  { slug: 'rose', label: 'Rose poudré', hex: '#D98FA3' },
+  { slug: 'rose', label: 'Rose couture', hex: '#DF8EA2' },
+  { slug: 'champagne', label: 'Champagne', hex: '#CBB28C' },
+  { slug: 'perle', label: 'Perle', hex: '#D6D2CC' },
+  { slug: 'prune', label: 'Prune', hex: '#9D6B9E' },
+  { slug: 'sauge', label: 'Sauge', hex: '#7A9E84' },
+  { slug: 'encre', label: 'Encre', hex: '#6B82B8' },
 ];
 
 export function slugify(input: string): string {

@@ -2,7 +2,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { Send, Sparkles, Trash2 } from 'lucide-react-native';
 import { useRef, useState, type ComponentRef } from 'react';
 import { KeyboardAvoidingView, Platform, ScrollView, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { apiRequest, errorMessage } from '@/api/client';
 import { useApiQuery } from '@/api/hooks';
 import type { Outfit, StylistMessage } from '@/api/types';
@@ -17,6 +17,7 @@ const PROMPTS = ['Que porter pour une soirée ?', 'Une tenue pour le travail', '
 
 export default function StylistScreen() {
   const { colors } = useTheme();
+  const insets = useSafeAreaInsets();
   const toast = useToast();
   const queryClient = useQueryClient();
   const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
@@ -73,13 +74,16 @@ export default function StylistScreen() {
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined} keyboardVerticalOffset={90}>
         <ScrollView
           ref={scrollRef}
-          contentContainerStyle={{ padding: SPACING.md, gap: SPACING.md }}
+          contentContainerStyle={{ padding: 18, gap: SPACING.md, maxWidth: 720, width: '100%', alignSelf: 'center' }}
           keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
         >
           <Row style={{ justifyContent: 'space-between' }}>
-            <Txt variant="body" color={colors.textMuted}>Décrivez l’occasion, la saison ou un vêtement à porter.</Txt>
+            <Txt variant="body" color={colors.textMuted} style={{ flex: 1 }}>
+              Décrivez l’occasion, la saison ou un vêtement à porter.
+            </Txt>
             {messages.length ? (
-              <Button label="Effacer" variant="ghost" compact onPress={() => void clear()} icon={<Trash2 size={16} color={colors.danger} />} />
+              <Button label="Effacer" variant="ghost" compact onPress={() => void clear()} icon={<Trash2 size={15} color={colors.danger} />} />
             ) : null}
           </Row>
 
@@ -97,15 +101,16 @@ export default function StylistScreen() {
             <EmptyState
               title="Demandez une tenue"
               message="Décrivez l’occasion, la saison ou un vêtement à porter : le styliste propose plusieurs tenues composées uniquement avec votre dressing."
-              icon={<Sparkles size={28} color={colors.textMuted} />}
+              icon={<Sparkles size={24} color={colors.accent} />}
             />
           ) : (
             messages.map((message) => (
               <View key={message.id} style={{ gap: SPACING.sm, alignItems: message.role === 'user' ? 'flex-end' : 'flex-start' }}>
                 <View
                   style={{
-                    maxWidth: '88%',
-                    padding: SPACING.sm,
+                    maxWidth: '86%',
+                    paddingHorizontal: 14,
+                    paddingVertical: 11,
                     borderRadius: RADIUS.md,
                     backgroundColor: message.role === 'user' ? colors.accent : colors.surface,
                     borderWidth: message.role === 'user' ? 0 : 1,
@@ -133,7 +138,17 @@ export default function StylistScreen() {
           )}
         </ScrollView>
 
-        <View style={{ padding: SPACING.sm, gap: SPACING.sm, borderTopWidth: 1, borderTopColor: colors.border, backgroundColor: colors.surface }}>
+        <View
+          style={{
+            paddingHorizontal: 16,
+            paddingTop: 10,
+            paddingBottom: Math.max(insets.bottom, 12),
+            gap: SPACING.sm,
+            borderTopWidth: 1,
+            borderTopColor: colors.border,
+            backgroundColor: colors.surface,
+          }}
+        >
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: SPACING.sm }}>
             {PROMPTS.map((prompt) => (
               <Chip key={prompt} label={prompt} onPress={() => void send(prompt)} />
@@ -148,7 +163,7 @@ export default function StylistScreen() {
               style={{ flex: 1 }}
               onSubmitEditing={() => void send(text)}
             />
-            <Button label="Envoyer" onPress={() => void send(text)} loading={sending} icon={<Send size={16} color={colors.onAccent} />} compact />
+            <Button label="Envoyer" onPress={() => void send(text)} loading={sending} icon={<Send size={15} color={colors.onAccent} />} compact />
           </Row>
         </View>
       </KeyboardAvoidingView>

@@ -1,6 +1,8 @@
-import { type ReactNode } from 'react';
+import { AlertTriangle, CheckCircle2, Info, ShieldAlert, Sparkles } from 'lucide-react-native';
+import { useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   ActivityIndicator,
+  Animated,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -12,7 +14,7 @@ import {
   type TextStyle,
   type ViewStyle,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaInsetsContext, SafeAreaView } from 'react-native-safe-area-context';
 import { useTheme } from '../theme/ThemeProvider';
 import { FONTS, RADIUS, SPACING } from '../theme/tokens';
 
@@ -29,19 +31,38 @@ export function Screen({
   refreshControl?: React.ReactElement;
 }) {
   const { colors } = useTheme();
-  const content = padded ? <View style={{ padding: SPACING.md, gap: SPACING.md }}>{children}</View> : children;
+  const insets = useContext(SafeAreaInsetsContext) ?? { top: 0, bottom: 0, left: 0, right: 0 };
+  const fade = useRef(new Animated.Value(process.env.NODE_ENV === 'test' ? 1 : 0)).current;
+  const shift = useRef(new Animated.Value(process.env.NODE_ENV === 'test' ? 0 : 6)).current;
+
+  useEffect(() => {
+    if (process.env.NODE_ENV === 'test') return;
+    Animated.parallel([
+      Animated.timing(fade, { toValue: 1, duration: 190, useNativeDriver: true }),
+      Animated.timing(shift, { toValue: 0, duration: 190, useNativeDriver: true }),
+    ]).start();
+  }, [fade, shift]);
+
+  const inner = padded ? <View style={styles.screenInner}>{children}</View> : children;
+  const animated = (
+    <Animated.View style={[!scroll && styles.flex, { opacity: fade, transform: [{ translateY: shift }] }]}>
+      {inner}
+    </Animated.View>
+  );
+
   return (
     <SafeAreaView style={[styles.screen, { backgroundColor: colors.background }]} edges={['top']}>
       {scroll ? (
         <ScrollView
-          contentContainerStyle={{ paddingBottom: SPACING.xl }}
+          contentContainerStyle={{ paddingBottom: SPACING.xl + Math.max(insets.bottom, 12) }}
           keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
           refreshControl={refreshControl}
         >
-          {content}
+          {animated}
         </ScrollView>
       ) : (
-        <View style={styles.flex}>{content}</View>
+        <View style={styles.flex}>{animated}</View>
       )}
     </SafeAreaView>
   );
@@ -51,12 +72,32 @@ export function Row({ children, style, gap = SPACING.sm }: { children: ReactNode
   return <View style={[{ flexDirection: 'row', alignItems: 'center', gap }, style]}>{children}</View>;
 }
 
-export function Card({ children, style, onPress }: { children: ReactNode; style?: StyleProp<ViewStyle>; onPress?: () => void }) {
+export function Card({
+  children,
+  style,
+  onPress,
+  variant = 'default',
+}: {
+  children: ReactNode;
+  style?: StyleProp<ViewStyle>;
+  onPress?: () => void;
+  variant?: 'default' | 'elevated' | 'accent';
+}) {
   const { colors } = useTheme();
-  const base = [styles.card, { backgroundColor: colors.surface, borderColor: colors.border }, style];
+  const surfaceStyle =
+    variant === 'accent'
+      ? { backgroundColor: colors.surface, borderColor: colors.accentBorder }
+      : variant === 'elevated'
+        ? { backgroundColor: colors.surfaceElevated, borderColor: colors.border }
+        : { backgroundColor: colors.surface, borderColor: colors.border };
+
+  const base = [styles.card, surfaceStyle, style];
   if (!onPress) return <View style={base}>{children}</View>;
   return (
-    <Pressable onPress={onPress} style={({ pressed }) => [...base, pressed && { opacity: 0.85 }]}>
+    <Pressable
+      onPress={onPress}
+      style={({ pressed }) => [...base, pressed && { opacity: 0.88, transform: [{ scale: 0.985 }] }]}
+    >
       {children}
     </Pressable>
   );
@@ -79,35 +120,139 @@ export function Txt({
   numberOfLines?: number;
 }) {
   const { colors } = useTheme();
-  const sizes: Record<Variant, { fontSize: number; fontFamily: string; lineHeight: number }> = {
-    display: { fontSize: 40, fontFamily: FONTS.display, lineHeight: 46 },
-    h1: { fontSize: 30, fontFamily: FONTS.display, lineHeight: 36 },
-    h2: { fontSize: 22, fontFamily: FONTS.semibold, lineHeight: 28 },
-    title: { fontSize: 17, fontFamily: FONTS.semibold, lineHeight: 23 },
+  const sizes: Record<Variant, TextStyle> = {
+    display: { fontSize: 36, fontFamily: FONTS.display, lineHeight: 41, letterSpacing: -0.4 },
+    h1: { fontSize: 28, fontFamily: FONTS.display, lineHeight: 33, letterSpacing: -0.2 },
+    h2: { fontSize: 20, fontFamily: FONTS.semibold, lineHeight: 26, letterSpacing: -0.2 },
+    title: { fontSize: 16, fontFamily: FONTS.semibold, lineHeight: 22 },
     body: { fontSize: 15, fontFamily: FONTS.body, lineHeight: 22 },
-    label: { fontSize: 13, fontFamily: FONTS.semibold, lineHeight: 18 },
-    caption: { fontSize: 12, fontFamily: FONTS.body, lineHeight: 17 },
+    label: { fontSize: 13, fontFamily: FONTS.semibold, lineHeight: 18, letterSpacing: 0.1 },
+    caption: { fontSize: 12, fontFamily: FONTS.medium, lineHeight: 17 },
   };
   const v = sizes[variant];
   return (
+    <Text numberOfLines={numberOfLines} style={[v, { color: color ?? colors.text }, style]}>
+      {children}
+    </Text>
+  );
+}
+
+export function Eyebrow({ children, color }: { children: string; color?: string }) {
+  const { colors } = useTheme();
+  return (
     <Text
-      numberOfLines={numberOfLines}
-      style={[
-        { fontSize: v.fontSize, fontFamily: v.fontFamily, lineHeight: v.lineHeight, color: color ?? colors.text },
-        style,
-      ]}
+      style={{
+        fontSize: 11,
+        fontFamily: FONTS.semibold,
+        letterSpacing: 1.8,
+        textTransform: 'uppercase',
+        color: color ?? colors.accent,
+      }}
     >
       {children}
     </Text>
   );
 }
 
+export function PageHeader({
+  eyebrow,
+  title,
+  subtitle,
+  right,
+}: {
+  eyebrow?: string;
+  title: string;
+  subtitle?: string;
+  right?: ReactNode;
+}) {
+  const { colors } = useTheme();
+  return (
+    <Row style={{ justifyContent: 'space-between', alignItems: 'flex-end' }} gap={SPACING.md}>
+      <View style={{ flex: 1, gap: 4 }}>
+        {eyebrow ? <Eyebrow>{eyebrow}</Eyebrow> : null}
+        <Txt variant="display">{title}</Txt>
+        {subtitle ? <Txt variant="body" color={colors.textMuted}>{subtitle}</Txt> : null}
+      </View>
+      {right}
+    </Row>
+  );
+}
+
 export function SectionTitle({ children, action }: { children: ReactNode; action?: ReactNode }) {
   return (
-    <Row style={{ justifyContent: 'space-between', marginTop: SPACING.sm }}>
+    <Row style={{ justifyContent: 'space-between', marginTop: SPACING.xs }}>
       <Txt variant="h2">{children}</Txt>
       {action}
     </Row>
+  );
+}
+
+export function Badge({ label, tone = 'neutral' }: { label: string; tone?: 'neutral' | 'accent' | 'success' | 'warning' | 'danger' }) {
+  const { colors } = useTheme();
+  const map = {
+    neutral: { bg: colors.surfaceAlt, border: colors.border, fg: colors.textMuted },
+    accent: { bg: colors.accentSoft, border: colors.accentBorder, fg: colors.accent },
+    success: { bg: `${colors.success}1C`, border: `${colors.success}44`, fg: colors.success },
+    warning: { bg: `${colors.warning}1C`, border: `${colors.warning}44`, fg: colors.warning },
+    danger: { bg: `${colors.danger}1C`, border: `${colors.danger}44`, fg: colors.danger },
+  }[tone];
+  return (
+    <View style={[styles.badge, { backgroundColor: map.bg, borderColor: map.border }]}>
+      <Text style={{ color: map.fg, fontFamily: FONTS.semibold, fontSize: 11.5, letterSpacing: 0.2 }}>{label}</Text>
+    </View>
+  );
+}
+
+export function StatTile({ label, value, hint }: { label: string; value: string | number; hint?: string }) {
+  const { colors } = useTheme();
+  return (
+    <View style={[styles.statTile, { backgroundColor: colors.surfaceAlt, borderColor: colors.borderSubtle }]}>
+      <Txt variant="caption" color={colors.textMuted}>{label}</Txt>
+      <Text style={{ color: colors.text, fontFamily: FONTS.bold, fontSize: 20, fontVariant: ['tabular-nums'] }}>{value}</Text>
+      {hint ? <Txt variant="caption" color={colors.textSubtle}>{hint}</Txt> : null}
+    </View>
+  );
+}
+
+export function SegmentedControl<T extends string>({
+  options,
+  value,
+  onChange,
+}: {
+  options: Array<{ value: T; label: string }>;
+  value: T;
+  onChange: (value: T) => void;
+}) {
+  const { colors } = useTheme();
+  return (
+    <View style={[styles.segmentBar, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+      {options.map((opt) => {
+        const active = opt.value === value;
+        return (
+          <Pressable
+            key={opt.value}
+            accessibilityRole="button"
+            accessibilityState={{ selected: active }}
+            onPress={() => onChange(opt.value)}
+            style={({ pressed }) => [
+              styles.segmentItem,
+              active && { backgroundColor: colors.accentSoft, borderColor: colors.accentBorder, borderWidth: 1 },
+              pressed && { opacity: 0.85 },
+            ]}
+          >
+            <Text
+              style={{
+                color: active ? colors.accent : colors.textMuted,
+                fontFamily: active ? FONTS.semibold : FONTS.medium,
+                fontSize: 13.5,
+              }}
+            >
+              {opt.label}
+            </Text>
+          </Pressable>
+        );
+      })}
+    </View>
   );
 }
 
@@ -124,7 +269,7 @@ export function Button({
 }: {
   label: string;
   onPress: () => void;
-  variant?: 'primary' | 'secondary' | 'ghost' | 'danger';
+  variant?: 'primary' | 'secondary' | 'outline' | 'ghost' | 'danger';
   loading?: boolean;
   disabled?: boolean;
   icon?: ReactNode;
@@ -135,7 +280,8 @@ export function Button({
   const palette = {
     primary: { bg: colors.accent, fg: colors.onAccent, border: colors.accent },
     secondary: { bg: colors.surfaceAlt, fg: colors.text, border: colors.border },
-    ghost: { bg: 'transparent', fg: colors.text, border: 'transparent' },
+    outline: { bg: 'transparent', fg: colors.text, border: colors.border },
+    ghost: { bg: 'transparent', fg: colors.textMuted, border: 'transparent' },
     danger: { bg: colors.danger, fg: '#FFFFFF', border: colors.danger },
   }[variant];
   const isDisabled = disabled || loading;
@@ -147,13 +293,20 @@ export function Button({
       disabled={isDisabled}
       style={({ pressed }) => [
         styles.button,
-        compact && { paddingVertical: 10, paddingHorizontal: 14 },
-        { backgroundColor: palette.bg, borderColor: palette.border, opacity: isDisabled ? 0.5 : pressed ? 0.85 : 1 },
+        compact ? styles.buttonCompact : styles.buttonRegular,
+        {
+          backgroundColor: palette.bg,
+          borderColor: palette.border,
+          opacity: isDisabled ? 0.45 : pressed ? 0.88 : 1,
+          transform: [{ scale: pressed && !isDisabled ? 0.985 : 1 }],
+        },
         style,
       ]}
     >
       {loading ? <ActivityIndicator color={palette.fg} size="small" /> : icon}
-      <Text style={{ color: palette.fg, fontFamily: FONTS.semibold, fontSize: compact ? 14 : 15 }}>{label}</Text>
+      <Text style={{ color: palette.fg, fontFamily: FONTS.semibold, fontSize: compact ? 13.5 : 15, letterSpacing: 0.2 }}>
+        {label}
+      </Text>
     </Pressable>
   );
 }
@@ -169,14 +322,27 @@ export function Chip({ label, selected, onPress, color }: { label: string; selec
       style={({ pressed }) => [
         styles.chip,
         {
-          backgroundColor: selected ? colors.accent : colors.surface,
+          backgroundColor: selected ? colors.accentSoft : colors.surface,
           borderColor: selected ? colors.accent : colors.border,
-          opacity: pressed ? 0.8 : 1,
+          opacity: pressed ? 0.82 : 1,
         },
       ]}
     >
-      {color ? <View style={{ width: 12, height: 12, borderRadius: 6, backgroundColor: color, borderWidth: 1, borderColor: colors.border }} /> : null}
-      <Text style={{ color: selected ? colors.onAccent : colors.text, fontFamily: FONTS.medium, fontSize: 13 }}>{label}</Text>
+      {color ? (
+        <View
+          style={{
+            width: 11,
+            height: 11,
+            borderRadius: 6,
+            backgroundColor: color,
+            borderWidth: 1,
+            borderColor: selected ? colors.accent : colors.border,
+          }}
+        />
+      ) : null}
+      <Text style={{ color: selected ? colors.accent : colors.text, fontFamily: selected ? FONTS.semibold : FONTS.medium, fontSize: 13 }}>
+        {label}
+      </Text>
     </Pressable>
   );
 }
@@ -186,24 +352,53 @@ export function Input({
   label,
   error,
   helper,
+  leftIcon,
   style,
+  onFocus,
+  onBlur,
   ...props
-}: TextInputProps & { label?: string; error?: string | null; helper?: string; style?: StyleProp<ViewStyle> }) {
+}: TextInputProps & { label?: string; error?: string | null; helper?: string; leftIcon?: ReactNode; style?: StyleProp<ViewStyle> }) {
   const { colors } = useTheme();
+  const [focused, setFocused] = useState(false);
   return (
     <View style={[{ gap: 6 }, style]}>
-      {label ? <Txt variant="label">{label}</Txt> : null}
-      <TextInput
-        placeholderTextColor={colors.textMuted}
-        accessibilityLabel={props.accessibilityLabel ?? label}
-        {...props}
+      {label ? <Txt variant="label" color={colors.textMuted}>{label}</Txt> : null}
+      <View
         style={[
-          styles.input,
-          { backgroundColor: colors.surface, borderColor: error ? colors.danger : colors.border, color: colors.text },
-          props.multiline && { minHeight: 96, textAlignVertical: 'top' },
+          styles.inputWrap,
+          {
+            backgroundColor: colors.surfaceAlt,
+            borderColor: error ? colors.danger : focused ? colors.accent : colors.border,
+          },
+          props.multiline && { alignItems: 'flex-start', paddingVertical: 4 },
         ]}
-      />
-      {error ? <Txt variant="caption" color={colors.danger}>{error}</Txt> : helper ? <Txt variant="caption" color={colors.textMuted}>{helper}</Txt> : null}
+      >
+        {leftIcon ? <View style={{ marginLeft: 14 }}>{leftIcon}</View> : null}
+        <TextInput
+          placeholderTextColor={colors.textSubtle}
+          accessibilityLabel={props.accessibilityLabel ?? label}
+          onFocus={(e) => {
+            setFocused(true);
+            onFocus?.(e);
+          }}
+          onBlur={(e) => {
+            setFocused(false);
+            onBlur?.(e);
+          }}
+          {...props}
+          style={[
+            styles.input,
+            { color: colors.text },
+            leftIcon ? { paddingLeft: 10 } : null,
+            props.multiline && { minHeight: 96, textAlignVertical: 'top' },
+          ]}
+        />
+      </View>
+      {error ? (
+        <Txt variant="caption" color={colors.danger}>{error}</Txt>
+      ) : helper ? (
+        <Txt variant="caption" color={colors.textMuted}>{helper}</Txt>
+      ) : null}
     </View>
   );
 }
@@ -232,12 +427,21 @@ export function EmptyState({
   onAction?: () => void;
   icon?: ReactNode;
 }) {
+  const { colors } = useTheme();
   return (
-    <Card style={{ alignItems: 'center', paddingVertical: SPACING.xl, gap: SPACING.sm }}>
-      {icon}
-      <Txt variant="title" style={{ textAlign: 'center' }}>{title}</Txt>
-      <Txt variant="body" color={undefined} style={{ textAlign: 'center' }}>{message}</Txt>
-      {actionLabel && onAction ? <Button label={actionLabel} onPress={onAction} variant="secondary" compact /> : null}
+    <Card style={{ alignItems: 'center', paddingVertical: SPACING.xl, paddingHorizontal: SPACING.lg, gap: SPACING.sm }}>
+      <View style={[styles.emptyMedallion, { backgroundColor: colors.accentSoft, borderColor: colors.accentBorder }]}>
+        {icon ?? <Sparkles size={24} color={colors.accent} />}
+      </View>
+      <Txt variant="h2" style={{ textAlign: 'center', marginTop: 4 }}>{title}</Txt>
+      <Txt variant="body" color={colors.textMuted} style={{ textAlign: 'center', maxWidth: 340 }}>
+        {message}
+      </Txt>
+      {actionLabel && onAction ? (
+        <View style={{ marginTop: 6 }}>
+          <Button label={actionLabel} onPress={onAction} variant="secondary" compact />
+        </View>
+      ) : null}
     </Card>
   );
 }
@@ -245,11 +449,22 @@ export function EmptyState({
 export function Banner({ tone, title, message, action }: { tone: 'info' | 'warning' | 'error' | 'success'; title: string; message?: string; action?: ReactNode }) {
   const { colors } = useTheme();
   const toneColor = { info: colors.accent, warning: colors.warning, error: colors.danger, success: colors.success }[tone];
+  const Icon = { info: Info, warning: AlertTriangle, error: ShieldAlert, success: CheckCircle2 }[tone];
   return (
-    <View style={[styles.banner, { backgroundColor: `${toneColor}18`, borderColor: `${toneColor}55` }]}>
-      <View style={{ gap: 4, flex: 1 }}>
+    <View
+      style={[
+        styles.banner,
+        {
+          backgroundColor: `${toneColor}14`,
+          borderColor: `${toneColor}3D`,
+          borderLeftColor: toneColor,
+        },
+      ]}
+    >
+      <Icon size={18} color={toneColor} style={{ marginTop: 1 }} />
+      <View style={{ gap: 3, flex: 1 }}>
         <Txt variant="label" color={toneColor}>{title}</Txt>
-        {message ? <Txt variant="caption">{message}</Txt> : null}
+        {message ? <Txt variant="caption" color={colors.textMuted}>{message}</Txt> : null}
       </View>
       {action}
     </View>
@@ -258,14 +473,14 @@ export function Banner({ tone, title, message, action }: { tone: 'info' | 'warni
 
 export function Divider() {
   const { colors } = useTheme();
-  return <View style={{ height: 1, backgroundColor: colors.border }} />;
+  return <View style={{ height: StyleSheet.hairlineWidth, backgroundColor: colors.border }} />;
 }
 
 /** Lien textuel (action secondaire). */
 export function LinkButton({ label, onPress, color }: { label: string; onPress: () => void; color?: string }) {
   const { colors } = useTheme();
   return (
-    <Pressable accessibilityRole="button" onPress={onPress} style={({ pressed }) => [{ opacity: pressed ? 0.6 : 1 }]}>
+    <Pressable accessibilityRole="button" onPress={onPress} style={({ pressed }) => [{ opacity: pressed ? 0.65 : 1 }]}>
       <Text style={{ color: color ?? colors.accent, fontFamily: FONTS.semibold, fontSize: 13 }}>{label}</Text>
     </Pressable>
   );
@@ -274,8 +489,17 @@ export function LinkButton({ label, onPress, color }: { label: string; onPress: 
 const styles = StyleSheet.create({
   screen: { flex: 1 },
   flex: { flex: 1 },
+  screenInner: {
+    paddingHorizontal: 18,
+    paddingTop: 14,
+    paddingBottom: 16,
+    gap: 18,
+    maxWidth: 720,
+    width: '100%',
+    alignSelf: 'center',
+  },
   center: { alignItems: 'center', justifyContent: 'center', padding: SPACING.lg, gap: SPACING.sm },
-  card: { borderWidth: 1, borderRadius: RADIUS.md, padding: SPACING.md, gap: SPACING.sm },
+  card: { borderWidth: 1, borderRadius: RADIUS.lg, padding: 18, gap: 12 },
   button: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -283,9 +507,9 @@ const styles = StyleSheet.create({
     gap: 8,
     borderWidth: 1,
     borderRadius: RADIUS.pill,
-    paddingVertical: 14,
-    paddingHorizontal: 20,
   },
+  buttonRegular: { minHeight: 48, paddingVertical: 13, paddingHorizontal: 22 },
+  buttonCompact: { minHeight: 38, paddingVertical: 9, paddingHorizontal: 15 },
   chip: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -295,6 +519,63 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
     paddingHorizontal: 14,
   },
-  input: { borderWidth: 1, borderRadius: RADIUS.sm, paddingVertical: 12, paddingHorizontal: 14, fontSize: 15, fontFamily: FONTS.body },
-  banner: { flexDirection: 'row', alignItems: 'center', gap: SPACING.sm, borderWidth: 1, borderRadius: RADIUS.sm, padding: SPACING.sm },
+  inputWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderWidth: 1,
+    borderRadius: RADIUS.sm,
+  },
+  input: {
+    flex: 1,
+    paddingVertical: 13,
+    paddingHorizontal: 14,
+    fontSize: 15,
+    fontFamily: FONTS.body,
+  },
+  banner: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 12,
+    borderWidth: 1,
+    borderLeftWidth: 3,
+    borderRadius: RADIUS.sm,
+    padding: 14,
+  },
+  badge: {
+    borderWidth: 1,
+    borderRadius: RADIUS.pill,
+    paddingVertical: 4,
+    paddingHorizontal: 10,
+    alignSelf: 'flex-start',
+  },
+  statTile: {
+    flex: 1,
+    minWidth: 135,
+    borderWidth: 1,
+    borderRadius: RADIUS.md,
+    padding: 14,
+    gap: 4,
+  },
+  segmentBar: {
+    flexDirection: 'row',
+    borderWidth: 1,
+    borderRadius: RADIUS.pill,
+    padding: 4,
+    gap: 4,
+  },
+  segmentItem: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 9,
+    borderRadius: RADIUS.pill,
+  },
+  emptyMedallion: {
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
 });

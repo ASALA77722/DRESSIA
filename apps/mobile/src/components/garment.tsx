@@ -1,11 +1,11 @@
 import { Image } from 'expo-image';
-import { Heart } from 'lucide-react-native';
+import { Heart, Sparkles } from 'lucide-react-native';
 import { Pressable, StyleSheet, View } from 'react-native';
 import { absoluteUrl } from '../api/config';
 import type { Garment, Proposal } from '../api/types';
 import { useTheme } from '../theme/ThemeProvider';
 import { RADIUS } from '../theme/tokens';
-import { Card, Row, Txt } from './ui';
+import { Badge, Card, Row, Txt } from './ui';
 
 export function RemoteImage({
   uri,
@@ -20,12 +20,19 @@ export function RemoteImage({
   const source = absoluteUrl(uri);
   if (!source) {
     return (
-      <View style={[styles.placeholder, { backgroundColor: colors.surfaceAlt }, style]}>
-        <Txt variant="caption" color={colors.textMuted}>{fallback ?? 'Aucune image'}</Txt>
+      <View style={[styles.placeholder, { backgroundColor: colors.surfaceAlt, borderColor: colors.borderSubtle, borderWidth: 1 }, style]}>
+        <Txt variant="caption" color={colors.textMuted} style={{ textAlign: 'center' }}>{fallback ?? 'Aucune image'}</Txt>
       </View>
     );
   }
-  return <Image source={{ uri: source }} style={[styles.image, { backgroundColor: colors.surfaceAlt }, style]} contentFit="cover" transition={150} />;
+  return (
+    <Image
+      source={{ uri: source }}
+      style={[styles.image, { backgroundColor: colors.surfaceAlt }, style]}
+      contentFit="cover"
+      transition={180}
+    />
+  );
 }
 
 export function GarmentCard({
@@ -43,25 +50,59 @@ export function GarmentCard({
 }) {
   const { colors } = useTheme();
   return (
-    <Pressable onPress={onPress} style={({ pressed }) => [{ width, opacity: pressed ? 0.85 : 1 }]}>
-      <View>
+    <Pressable
+      onPress={onPress}
+      style={({ pressed }) => [
+        styles.garmentCard,
+        {
+          width,
+          backgroundColor: colors.surface,
+          borderColor: colors.border,
+          opacity: pressed ? 0.9 : 1,
+          transform: [{ scale: pressed ? 0.985 : 1 }],
+        },
+      ]}
+    >
+      <View style={styles.imageFrame}>
         <RemoteImage uri={garment.signedUrl} style={styles.cardImage} fallback={garment.name} />
         {onToggleFavorite ? (
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={garment.isFavorite ? 'Retirer des favoris' : 'Ajouter aux favoris'}
             onPress={onToggleFavorite}
-            style={[styles.favorite, { backgroundColor: colors.surface }]}
+            style={({ pressed }) => [
+              styles.favorite,
+              {
+                backgroundColor: 'rgba(10, 10, 13, 0.72)',
+                borderColor: garment.isFavorite ? colors.accent : 'rgba(255, 255, 255, 0.16)',
+                opacity: pressed ? 0.8 : 1,
+              },
+            ]}
           >
-            <Heart size={16} color={garment.isFavorite ? colors.accent : colors.textMuted} fill={garment.isFavorite ? colors.accent : 'transparent'} />
+            <Heart
+              size={15}
+              color={garment.isFavorite ? colors.accent : '#F6F4F0'}
+              fill={garment.isFavorite ? colors.accent : 'transparent'}
+            />
           </Pressable>
         ) : null}
       </View>
-      <View style={{ paddingTop: 8, gap: 2 }}>
+      <View style={styles.garmentMeta}>
         <Txt variant="label" numberOfLines={1}>{garment.name}</Txt>
         <Row gap={6}>
-          {garment.colorHex ? <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: garment.colorHex, borderWidth: 1, borderColor: colors.border }} /> : null}
-          <Txt variant="caption" color={colors.textMuted} numberOfLines={1}>
+          {garment.colorHex ? (
+            <View
+              style={{
+                width: 9,
+                height: 9,
+                borderRadius: 5,
+                backgroundColor: garment.colorHex,
+                borderWidth: 1,
+                borderColor: colors.border,
+              }}
+            />
+          ) : null}
+          <Txt variant="caption" color={colors.textMuted} numberOfLines={1} style={{ flex: 1 }}>
             {[garment.brand, garment.size].filter(Boolean).join(' · ') || categoryLabel || garment.category}
           </Txt>
         </Row>
@@ -81,11 +122,16 @@ export function ProposalCard({
 }) {
   const { colors } = useTheme();
   return (
-    <Card style={{ gap: 10 }}>
-      <Txt variant="title">{proposal.title}</Txt>
-      <Row gap={8} style={{ flexWrap: 'wrap' }}>
+    <Card style={{ gap: 12 }}>
+      <Row style={{ justifyContent: 'space-between', alignItems: 'flex-start' }}>
+        <View style={{ flex: 1, gap: 2 }}>
+          <Txt variant="title">{proposal.title}</Txt>
+        </View>
+        <Badge label={`${(proposal.garments ?? []).length} pièces`} tone="accent" />
+      </Row>
+      <Row gap={10} style={{ flexWrap: 'wrap' }}>
         {(proposal.garments ?? []).map((g) => (
-          <View key={g.id} style={{ alignItems: 'center', width: 72, gap: 4 }}>
+          <View key={g.id} style={{ alignItems: 'center', width: 74, gap: 5 }}>
             <RemoteImage uri={g.signedUrl} style={styles.thumb} fallback={g.name} />
             <Txt variant="caption" color={colors.textMuted} numberOfLines={1}>{g.name}</Txt>
           </View>
@@ -93,7 +139,19 @@ export function ProposalCard({
       </Row>
       <Txt variant="body" color={colors.textMuted}>{proposal.explanation}</Txt>
       {onSave ? (
-        <Pressable onPress={onSave} disabled={saving} style={({ pressed }) => [{ opacity: saving || pressed ? 0.6 : 1, alignSelf: 'flex-start' }]}>
+        <Pressable
+          onPress={onSave}
+          disabled={saving}
+          style={({ pressed }) => [
+            styles.savePill,
+            {
+              backgroundColor: colors.accentSoft,
+              borderColor: colors.accentBorder,
+              opacity: saving || pressed ? 0.7 : 1,
+            },
+          ]}
+        >
+          <Sparkles size={14} color={colors.accent} />
           <Txt variant="label" color={colors.accent}>{saving ? 'Enregistrement…' : 'Enregistrer cette tenue'}</Txt>
         </Pressable>
       ) : null}
@@ -108,16 +166,53 @@ export function ProposalCard({
 export function SimulatedBadge() {
   return (
     <View style={styles.simulated} accessibilityLabel="Essai simulé">
-      <Txt variant="caption" color="#FFFFFF" numberOfLines={1}>SIMULÉ</Txt>
+      <Txt variant="caption" color="#F8F6F3" numberOfLines={1}>SIMULÉ</Txt>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   image: { width: '100%', height: '100%' },
-  placeholder: { alignItems: 'center', justifyContent: 'center', padding: 8 },
-  cardImage: { width: '100%', aspectRatio: 3 / 4, borderRadius: RADIUS.md },
-  thumb: { width: 72, height: 96, borderRadius: RADIUS.sm },
-  favorite: { position: 'absolute', top: 8, right: 8, width: 32, height: 32, borderRadius: 16, alignItems: 'center', justifyContent: 'center' },
-  simulated: { position: 'absolute', left: 6, bottom: 6, paddingHorizontal: 8, paddingVertical: 3, borderRadius: RADIUS.sm, backgroundColor: '#B00020' },
+  placeholder: { alignItems: 'center', justifyContent: 'center', padding: 10 },
+  garmentCard: {
+    borderWidth: 1,
+    borderRadius: RADIUS.md,
+    overflow: 'hidden',
+  },
+  imageFrame: { position: 'relative' },
+  cardImage: { width: '100%', aspectRatio: 3 / 4 },
+  garmentMeta: { paddingHorizontal: 11, paddingVertical: 10, gap: 4 },
+  thumb: { width: 74, height: 98, borderRadius: RADIUS.sm },
+  favorite: {
+    position: 'absolute',
+    top: 8,
+    right: 8,
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  savePill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    alignSelf: 'flex-start',
+    borderWidth: 1,
+    borderRadius: RADIUS.pill,
+    paddingVertical: 7,
+    paddingHorizontal: 13,
+  },
+  simulated: {
+    position: 'absolute',
+    left: 6,
+    bottom: 6,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: RADIUS.sm,
+    backgroundColor: 'rgba(160, 32, 48, 0.92)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.18)',
+  },
 });

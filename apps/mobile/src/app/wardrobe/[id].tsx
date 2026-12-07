@@ -1,6 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { Heart, Pencil, Trash2, WandSparkles } from 'lucide-react-native';
+import { Heart, Pencil, Shirt, Trash2, WandSparkles } from 'lucide-react-native';
 import { useEffect, useState } from 'react';
 import { ScrollView, View } from 'react-native';
 import { apiRequest, errorMessage } from '@/api/client';
@@ -8,7 +8,7 @@ import { formatPrice, useApiQuery } from '@/api/hooks';
 import type { Catalog, CategoryDef, CustomCategory, Garment } from '@/api/types';
 import { RemoteImage } from '@/components/garment';
 import { useToast } from '@/components/toast';
-import { Banner, Button, Card, Chip, EmptyState, Input, Loading, Row, Screen, SectionTitle, Txt } from '@/components/ui';
+import { Banner, Button, Card, Chip, Divider, EmptyState, Input, Loading, Row, Screen, SectionTitle, Txt } from '@/components/ui';
 import { useTheme } from '@/theme/ThemeProvider';
 import { RADIUS, SPACING } from '@/theme/tokens';
 import { confirmDialog } from '@/utils/dialog';
@@ -97,7 +97,7 @@ export default function GarmentDetailScreen() {
   if (!garment) {
     return (
       <Screen>
-        <EmptyState title="Vêtement introuvable" message="Il a peut-être été supprimé." actionLabel="Retour" onAction={() => router.replace('/(tabs)/dressing')} />
+        <EmptyState title="Vêtement introuvable" message="Il a peut-être été supprimé." actionLabel="Retour" onAction={() => router.replace('/(tabs)/dressing')} icon={<Shirt size={24} color={colors.accent} />} />
       </Screen>
     );
   }
@@ -108,13 +108,13 @@ export default function GarmentDetailScreen() {
 
   return (
     <Screen>
-      <Card style={{ alignItems: 'center' }}>
+      <Card style={{ alignItems: 'center', padding: 14 }}>
         <RemoteImage uri={garment.signedUrl} style={{ width: '100%', aspectRatio: 3 / 4, borderRadius: RADIUS.md }} />
       </Card>
 
-      <Row style={{ justifyContent: 'space-between' }}>
-        <View style={{ flex: 1 }}>
-          <Txt variant="h2">{garment.name}</Txt>
+      <Row style={{ justifyContent: 'space-between', alignItems: 'flex-start' }}>
+        <View style={{ flex: 1, gap: 4 }}>
+          <Txt variant="h1">{garment.name}</Txt>
           <Txt variant="body" color={colors.textMuted}>
             {[categoryLabel, colorLabel, garment.brand, garment.size].filter(Boolean).join(' · ')}
           </Txt>
@@ -129,21 +129,21 @@ export default function GarmentDetailScreen() {
       </Row>
 
       <Row gap={SPACING.sm} style={{ flexWrap: 'wrap' }}>
-        <Button label="Essayer" onPress={() => router.push({ pathname: '/tryon', params: { garmentId: garment.id } })} icon={<WandSparkles size={18} color={colors.onAccent} />} style={{ flex: 1 }} />
-        <Button label="Modifier" variant="secondary" onPress={() => setEditing((v) => !v)} icon={<Pencil size={18} color={colors.text} />} style={{ flex: 1 }} />
+        <Button label="Essayer" onPress={() => router.push({ pathname: '/tryon', params: { garmentId: garment.id } })} icon={<WandSparkles size={17} color={colors.onAccent} />} style={{ flex: 1 }} />
+        <Button label="Modifier" variant="secondary" onPress={() => setEditing((v) => !v)} icon={<Pencil size={17} color={colors.text} />} style={{ flex: 1 }} />
       </Row>
 
       {editing ? (
         <Card style={{ gap: SPACING.sm }}>
           <Txt variant="title">Modifier</Txt>
           <Input label="Nom" value={name} onChangeText={setName} />
-          <Txt variant="label">Catégorie</Txt>
+          <Txt variant="label" color={colors.textMuted}>Catégorie</Txt>
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: SPACING.sm }}>
             {allCategories.map((c) => (
               <Chip key={c.slug} label={c.label} selected={category === c.slug} onPress={() => setCategory(c.slug)} />
             ))}
           </View>
-          <Txt variant="label">Couleur</Txt>
+          <Txt variant="label" color={colors.textMuted}>Couleur</Txt>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: SPACING.sm }}>
             {catalog.data?.colors.map((c) => (
               <Chip key={c.slug} label={c.label} color={c.hex} selected={color === c.slug} onPress={() => setColor(c.slug)} />
@@ -156,7 +156,7 @@ export default function GarmentDetailScreen() {
           <Row gap={SPACING.sm}>
             <Input label="Taille" value={size} onChangeText={setSize} style={{ flex: 1 }} />
             <View style={{ flex: 1, gap: 6 }}>
-              <Txt variant="label">Saison</Txt>
+              <Txt variant="label" color={colors.textMuted}>Saison</Txt>
               <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: SPACING.sm }}>
                 {catalog.data?.seasons.map((s) => (
                   <Chip key={s.slug} label={s.label} selected={season === s.slug} onPress={() => setSeason(season === s.slug ? '' : s.slug)} />
@@ -164,7 +164,7 @@ export default function GarmentDetailScreen() {
               </ScrollView>
             </View>
           </Row>
-          <Txt variant="label">Occasions</Txt>
+          <Txt variant="label" color={colors.textMuted}>Occasions</Txt>
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: SPACING.sm }}>
             {catalog.data?.occasions.map((o) => (
               <Chip
@@ -199,33 +199,41 @@ export default function GarmentDetailScreen() {
           />
         </Card>
       ) : (
-        <Card style={{ gap: 6 }}>
+        <Card style={{ gap: 10 }}>
           <Row style={{ justifyContent: 'space-between' }}>
-            <Txt variant="label">Prix</Txt>
+            <Txt variant="label" color={colors.textMuted}>Prix</Txt>
             <Txt variant="body">{formatPrice(garment.priceCents, garment.currency)}</Txt>
           </Row>
+          <Divider />
           <Row style={{ justifyContent: 'space-between' }}>
-            <Txt variant="label">Saison</Txt>
+            <Txt variant="label" color={colors.textMuted}>Saison</Txt>
             <Txt variant="body">{catalog.data?.seasons.find((s) => s.slug === garment.season)?.label ?? '—'}</Txt>
           </Row>
+          <Divider />
           <Row style={{ justifyContent: 'space-between' }}>
-            <Txt variant="label">Occasions</Txt>
+            <Txt variant="label" color={colors.textMuted}>Occasions</Txt>
             <Txt variant="body" numberOfLines={2}>
               {garment.occasions.length ? garment.occasions.map((o) => catalog.data?.occasions.find((x) => x.slug === o)?.label ?? o).join(', ') : '—'}
             </Txt>
           </Row>
+          <Divider />
           <Row style={{ justifyContent: 'space-between' }}>
-            <Txt variant="label">Ports</Txt>
+            <Txt variant="label" color={colors.textMuted}>Ports</Txt>
             <Txt variant="body">{garment.wearCount}</Txt>
           </Row>
-          {garment.notes ? <Txt variant="body" color={colors.textMuted}>{garment.notes}</Txt> : null}
+          {garment.notes ? (
+            <>
+              <Divider />
+              <Txt variant="body" color={colors.textMuted}>{garment.notes}</Txt>
+            </>
+          ) : null}
         </Card>
       )}
 
       <SectionTitle>Actions</SectionTitle>
       <Row gap={SPACING.sm}>
         <Button label="Je l’ai porté" variant="secondary" onPress={() => void markWorn()} style={{ flex: 1 }} />
-        <Button label="Supprimer" variant="danger" onPress={() => void remove()} icon={<Trash2 size={18} color="#FFFFFF" />} style={{ flex: 1 }} />
+        <Button label="Supprimer" variant="danger" onPress={() => void remove()} icon={<Trash2 size={17} color="#FFFFFF" />} style={{ flex: 1 }} />
       </Row>
     </Screen>
   );

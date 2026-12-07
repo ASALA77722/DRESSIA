@@ -1,6 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { useLocalSearchParams } from 'expo-router';
-import { ExternalLink, Heart } from 'lucide-react-native';
+import { ExternalLink, Heart, ShoppingBag } from 'lucide-react-native';
 import { useState } from 'react';
 import { Linking, Pressable, View } from 'react-native';
 import { apiRequest, errorMessage } from '@/api/client';
@@ -8,7 +8,7 @@ import { formatDate, formatPrice, useApiQuery } from '@/api/hooks';
 import type { Product } from '@/api/types';
 import { RemoteImage } from '@/components/garment';
 import { useToast } from '@/components/toast';
-import { Banner, Button, Card, EmptyState, Loading, Row, Screen, SectionTitle, Txt } from '@/components/ui';
+import { Badge, Banner, Button, Card, EmptyState, Loading, Row, Screen, SectionTitle, Txt } from '@/components/ui';
 import { useTheme } from '@/theme/ThemeProvider';
 import { RADIUS, SPACING } from '@/theme/tokens';
 
@@ -40,20 +40,20 @@ export default function ProductScreen() {
   if (!product) {
     return (
       <Screen>
-        <EmptyState title="Produit introuvable" message="Cette annonce n’est plus disponible dans la base locale." />
+        <EmptyState title="Produit introuvable" message="Cette annonce n’est plus disponible dans la base locale." icon={<ShoppingBag size={24} color={colors.accent} />} />
       </Screen>
     );
   }
 
   return (
     <Screen>
-      <Card style={{ alignItems: 'center' }}>
+      <Card style={{ alignItems: 'center', padding: 14 }}>
         <RemoteImage uri={product.imageUrl} style={{ width: '100%', aspectRatio: 3 / 4, borderRadius: RADIUS.md }} />
       </Card>
 
       <Row style={{ justifyContent: 'space-between', alignItems: 'flex-start' }}>
         <View style={{ flex: 1, gap: 4 }}>
-          <Txt variant="h2">{product.title}</Txt>
+          <Txt variant="h1">{product.title}</Txt>
           <Txt variant="body" color={colors.textMuted}>{[product.brand, product.category, product.color].filter(Boolean).join(' · ') || product.source}</Txt>
         </View>
         <Pressable accessibilityRole="button" accessibilityLabel="Favori" onPress={() => void toggleFavorite()} disabled={busy} style={{ padding: 8 }}>
@@ -70,7 +70,7 @@ export default function ProductScreen() {
       <SectionTitle>Offres</SectionTitle>
       {product.offers.length ? (
         product.offers.map((offer) => (
-          <Card key={offer.id} style={{ gap: 6 }}>
+          <Card key={offer.id} style={{ gap: 10 }}>
             <Row style={{ justifyContent: 'space-between' }}>
               <Txt variant="title">{offer.shopName}</Txt>
               <Txt variant="h2">{formatPrice(offer.priceCents, offer.currency)}</Txt>
@@ -78,19 +78,20 @@ export default function ProductScreen() {
             {offer.previousPriceCents ? (
               <Txt variant="caption" color={colors.textMuted}>Prix précédent : {formatPrice(offer.previousPriceCents, offer.currency)}</Txt>
             ) : null}
-            <Txt variant="caption" color={colors.textMuted}>
-              Livraison : {offer.shippingCents != null ? formatPrice(offer.shippingCents, offer.currency) : 'à vérifier'} · Disponibilité : {AVAILABILITY_LABELS[offer.availability]}
-            </Txt>
+            <Row gap={SPACING.sm} style={{ flexWrap: 'wrap' }}>
+              <Badge label={AVAILABILITY_LABELS[offer.availability]} tone={offer.availability === 'in_stock' ? 'success' : offer.availability === 'out_of_stock' ? 'danger' : 'neutral'} />
+              <Badge label={`Livraison : ${offer.shippingCents != null ? formatPrice(offer.shippingCents, offer.currency) : 'à vérifier'}`} />
+            </Row>
             <Txt variant="caption" color={colors.textMuted}>Vérifié le {formatDate(offer.sourceVerifiedAt)}</Txt>
             <Button
               label="Voir l’offre officielle"
               onPress={() => void Linking.openURL(offer.affiliateUrl ?? offer.offerUrl)}
-              icon={<ExternalLink size={18} color={colors.onAccent} />}
+              icon={<ExternalLink size={17} color={colors.onAccent} />}
             />
           </Card>
         ))
       ) : (
-        <EmptyState title="Aucune offre" message="Aucune offre vérifiée n’est enregistrée pour ce produit." />
+        <EmptyState title="Aucune offre" message="Aucune offre vérifiée n’est enregistrée pour ce produit." icon={<ShoppingBag size={24} color={colors.accent} />} />
       )}
     </Screen>
   );
