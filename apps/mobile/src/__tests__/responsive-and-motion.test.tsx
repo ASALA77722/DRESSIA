@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react-native';
+import { fireEvent, render, screen } from '@testing-library/react-native';
 import { Dimensions } from 'react-native';
 import { Badge, Button, Card, FadeInBlock, Input, PageHeader, Row, Screen, SegmentedControl, StatTile } from '../components/ui';
 import { TryOnExampleShowcase } from '../components/TryOnExampleShowcase';
@@ -55,6 +55,10 @@ describe('responsive multi-écrans, accessibilité et thème luxe', () => {
 
     expect(screen.getByText('Votre solde et nos formules')).toBeTruthy();
     expect(screen.getByText('3 essais offerts')).toBeTruthy();
+    expect(screen.getByText('Femme')).toBeTruthy();
+    expect(screen.getByText('Homme')).toBeTruthy();
+    await fireEvent.press(screen.getByRole('button', { name: 'Femme · Transition 2 : Trench & satin' }));
+    expect(screen.getAllByText('3/3 · Transition 2').length).toBeGreaterThanOrEqual(2);
     const input = screen.getByLabelText('Rechercher');
     const flattenedStyle = Array.isArray(input.props.style)
       ? Object.assign({}, ...input.props.style.filter(Boolean))
