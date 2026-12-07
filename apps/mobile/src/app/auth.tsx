@@ -3,7 +3,7 @@ import { KeyRound, Lock, Mail, Sparkles, User } from 'lucide-react-native';
 import { useState } from 'react';
 import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, View } from 'react-native';
 import { apiRequest, errorMessage } from '@/api/client';
-import { Banner, Button, Card, Eyebrow, Input, LinkButton, Row, Screen, SegmentedControl, Txt } from '@/components/ui';
+import { Banner, Badge, Button, Card, Eyebrow, Input, LinkButton, Row, Screen, SegmentedControl, Txt } from '@/components/ui';
 import { useAuth } from '@/store/auth';
 import { useTheme } from '@/theme/ThemeProvider';
 import { SPACING } from '@/theme/tokens';
@@ -167,6 +167,12 @@ export default function AuthScreen() {
                 </Txt>
               ) : null}
             </Card>
+
+            <Row style={{ justifyContent: 'center', flexWrap: 'wrap' }} gap={6}>
+              <Badge label="3 essayages offerts" tone="accent" />
+              <Badge label="Chiffré de bout en bout" tone="neutral" />
+              <Badge label="Photos 100 % privées" tone="neutral" />
+            </Row>
 
             <Row style={{ justifyContent: 'center', flexWrap: 'wrap' }} gap={SPACING.md}>
               {mode === 'forgot' ? (

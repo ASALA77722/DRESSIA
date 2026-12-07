@@ -1,6 +1,7 @@
 import { useQueryClient } from '@tanstack/react-query';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Send, Sparkles, Trash2 } from 'lucide-react-native';
-import { useRef, useState, type ComponentRef } from 'react';
+import { useEffect, useRef, useState, type ComponentRef } from 'react';
 import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { apiRequest, errorMessage } from '@/api/client';
@@ -14,15 +15,25 @@ import { useTheme } from '@/theme/ThemeProvider';
 import { RADIUS, SPACING } from '@/theme/tokens';
 import { confirmDialog } from '@/utils/dialog';
 
-const PROMPTS = ['Que porter pour une soirée ?', 'Une tenue pour le travail', 'Une tenue d’été', 'Une tenue pour le week-end'];
+const PROMPTS = [
+  'Que porter pour une soirée ?',
+  'Une tenue pour le travail',
+  'Que porter avec mon favori ?',
+  'Une tenue chic et confortable',
+  'Une tenue d’été',
+  'Une tenue pour le week-end',
+];
 
 export default function StylistScreen() {
   const { colors } = useTheme();
   const reducedMotion = useReducedMotion();
   const insets = useSafeAreaInsets();
+  const router = useRouter();
+  const params = useLocalSearchParams<{ prompt?: string }>();
   const toast = useToast();
   const queryClient = useQueryClient();
   const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
+  const autoSentPromptRef = useRef<string | null>(null);
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
   const [savingKey, setSavingKey] = useState<string | null>(null);
@@ -45,6 +56,13 @@ export default function StylistScreen() {
       setSending(false);
     }
   }
+
+  useEffect(() => {
+    const incoming = params.prompt?.trim();
+    if (!incoming || autoSentPromptRef.current === incoming) return;
+    autoSentPromptRef.current = incoming;
+    void send(incoming);
+  }, [params.prompt]);
 
   async function saveProposal(message: StylistMessage, index: number) {
     const key = `${message.id}:${index}`;
@@ -134,6 +152,7 @@ export default function StylistScreen() {
                     <ProposalCard
                       proposal={proposal}
                       saving={savingKey === `${message.id}:${index}`}
+                      onTryOn={() => router.push({ pathname: '/tryon', params: { garmentIds: proposal.garmentIds.slice(0, 4).join(',') } })}
                       onSave={() => void saveProposal(message, index)}
                     />
                   </View>
