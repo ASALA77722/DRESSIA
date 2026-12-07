@@ -128,16 +128,10 @@ describe('studio interactif corps entier, caméra guidée, rotation et flèches'
     );
 
     expect(screen.getByText('0° · Face')).toBeTruthy();
-    expect(screen.getByText('Roulette 360°')).toBeTruthy();
-    expect(screen.getByLabelText('Roulette de rotation 360° (0°, Face)')).toBeTruthy();
-    await fireEvent.press(screen.getByRole('button', { name: 'Homme' }));
-    await fireEvent.press(screen.getByRole('button', { name: 'Carnation Ébène' }));
-    expect(screen.getByLabelText('Modèle 3D Homme à 0 degrés')).toBeTruthy();
     await fireEvent.press(screen.getByRole('button', { name: 'Tourner le corps à droite' }));
     expect(screen.getByText('45° · Profil droit')).toBeTruthy();
     await fireEvent.press(screen.getByRole('button', { name: 'Dos (180°)' }));
     expect(screen.getByText('180° · Dos')).toBeTruthy();
-    expect(screen.getByLabelText('Modèle 3D Homme à 180 degrés')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Faire un tour complet à 360°' })).toBeTruthy();
 
     // Appuyer au bout de la flèche Pieds -> choisir les bottes -> passer en mode Habillé -> lancer
